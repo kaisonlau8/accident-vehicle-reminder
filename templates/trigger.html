@@ -7,7 +7,10 @@
 <div class="card" style="border-left: 4px solid var(--orange);">
   <h2>正在执行: {{ task_status.task }} <span class="antd-inline-spin" data-inline-spin="small"></span></h2>
   <p style="color:var(--gray);">开始时间: {{ task_status.started_at }}</p>
-  <div class="log-box" id="log-output">{{ task_status.log_lines | join('\n') }}</div>
+  <div class="boardui-scroll log-wrap">
+    <div class="log-box boardui-scroll-viewport" id="log-output">{{ task_status.log_lines | join('\n') }}</div>
+    <div class="boardui-scroll-edge" aria-hidden="true"><span></span></div>
+  </div>
 </div>
 
 <script>
@@ -30,7 +33,10 @@ setInterval(function() {
   {% if task_status.result.error %}
   <p style="color:var(--red);">错误: {{ task_status.result.error }}</p>
   {% endif %}
-  <div class="log-box">{{ task_status.log_lines | join('\n') }}</div>
+  <div class="boardui-scroll log-wrap">
+    <div class="log-box boardui-scroll-viewport">{{ task_status.log_lines | join('\n') }}</div>
+    <div class="boardui-scroll-edge" aria-hidden="true"><span></span></div>
+  </div>
 </div>
 {% endif %}
 

@@ -16,7 +16,7 @@
 </p>
 
 {% if mode == 'scheduled' %}
-<div class="card" style="border-left: 4px solid var(--turquoise); background: #e8f8ee;">
+<div class="card" style="border-left: 4px solid var(--turquoise); background: var(--color-notification-success-background);">
   <h2>定时等候模式运行中</h2>
   <p style="margin-bottom:8px;">调度器已启动，等待 10:00 和 17:00 自动触发任务。</p>
   <p style="color:var(--gray);" id="next-fire-info">下一次触发: <span id="next-fire-spin" class="antd-inline-spin" data-inline-spin="small"></span></p>
@@ -151,4 +151,3 @@ setInterval(refreshNextFire, 5000);
 </script>
 {% endif %}
 {% endblock %}
-

@@ -52,7 +52,7 @@
       <td>{{ v.vin }}</td>
       <td>{{ v.vehicle_model }}</td>
       <td>{{ v.entry_date }}</td>
-      <td style="font-weight:600; color: {% if v.days_in_shop >= 14 %}var(--red){% elif v.days_in_shop >= 10 %}var(--orange){% else %}#ad6800{% endif %};">
+      <td style="font-weight:600; color: {% if v.days_in_shop >= 14 %}var(--red){% elif v.days_in_shop >= 10 %}var(--orange){% else %}var(--color-text-secondary){% endif %};">
         {{ v.days_in_shop }}
       </td>
       <td>{{ v.current_stage }}</td>
