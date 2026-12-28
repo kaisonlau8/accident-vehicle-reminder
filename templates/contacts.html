@@ -12,14 +12,9 @@
 
 <div class="card">
   <h2>从「猛士联络人」同步</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">
-    店代码、区域、督导、门店售后业务负责人以「猛士联络人」为准。
-    可手动同步，系统也会在每天 00:00（北京时间）自动同步一次。
-  </p>
   {% if sync_state.synced_at %}
   <p style="color:var(--gray); margin-bottom:12px; font-size:13px;">
-    最近同步：{{ sync_state.synced_at }}，门店 {{ sync_state.store_count or 0 }} 家
-    {% if sync_state.backup %}（备份 {{ sync_state.backup }}）{% endif %}
+    最近同步：{{ sync_state.synced_at }}，共 {{ sync_state.store_count or 0 }} 家门店
   </p>
   {% endif %}
   <form method="post" action="/contacts/sync-bitable" data-antd-loading="正在从猛士联络人同步联系人…">
@@ -29,7 +24,6 @@
 
 <div class="card">
   <h2>门店列表（{{ store_list | length }} 家）</h2>
-  <p style="color:var(--gray); margin-bottom:8px;">以下数据来自最近一次同步后的本地缓存。</p>
   <div class="table-scroll" role="region" aria-label="门店列表（可横向滚动）" tabindex="0">
   <table data-ds-primary>
     <thead>
@@ -52,16 +46,16 @@
 
 <div class="card">
   <h2>全国收件人</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">区域报表和全国报表会额外通知这里的人。填写姓名和飞书手机号，解析失败会标出。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">接收区域及全国汇总报表。</p>
   <form method="post" action="/contacts/national/add" data-antd-loading="正在保存收件人…" style="margin-bottom:16px;">
     <div class="form-row">
       <div class="form-group">
-        <label>名称/键</label>
-        <input type="text" name="key" placeholder="例如：zhuang_shuai 或 庄帅" required>
+        <label>姓名</label>
+        <input type="text" name="key" placeholder="请输入姓名" required>
       </div>
       <div class="form-group">
         <label>手机号</label>
-        <input type="text" name="phone" placeholder="例如：13800138000" required>
+        <input type="text" name="phone" placeholder="11 位手机号" required>
       </div>
       <div class="form-group" style="flex:0 0 auto; align-self:end;">
         <button type="submit" class="btn btn-primary">新增/更新</button>
@@ -70,7 +64,7 @@
   </form>
   <div class="table-scroll" role="region" aria-label="全国收件人（可横向滚动）" tabindex="0">
   <table>
-    <thead><tr><th>名称/键</th><th>手机号</th><th>解析</th><th>操作</th></tr></thead>
+    <thead><tr><th>姓名</th><th>手机号</th><th>飞书账号</th><th>操作</th></tr></thead>
     <tbody>
     {% for item in national_list %}
     <tr>

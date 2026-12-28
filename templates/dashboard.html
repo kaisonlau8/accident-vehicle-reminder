@@ -12,9 +12,9 @@
   </div>
   <div class="stat">
     <div class="num" id="skip-crawl-status" style="color:{% if mode == 'scheduled' and skip_crawl %}var(--orange){% elif mode == 'scheduled' %}var(--turquoise){% else %}var(--gray){% endif %};">
-      {% if mode != 'scheduled' %}—{% elif skip_crawl %}跳过爬取{% else %}自动爬取{% endif %}
+      {% if mode != 'scheduled' %}—{% elif skip_crawl %}使用最新数据{% else %}自动同步{% endif %}
     </div>
-    <div class="label">定时爬取策略</div>
+    <div class="label">定时同步策略</div>
   </div>
   <div class="stat">
     <div class="num" id="browser-status" style="color:{% if keepalive_info.need_login %}var(--orange){% elif browser_ok %}var(--turquoise){% else %}var(--red){% endif %};">
@@ -68,7 +68,7 @@
       <thead><tr><th>属性</th><th>内容</th></tr></thead>
       <tr><td style="width:100px;">浏览器</td><td>{{ Path(browser.browserExecutable).stem if browser.browserExecutable else '未知' }}</td></tr>
       <tr><td>PID</td><td>{{ browser.pid }}</td></tr>
-      <tr><td>CDP端口</td><td>{{ browser.port }}</td></tr>
+      <tr><td>连接端口</td><td>{{ browser.port }}</td></tr>
       <tr><td>启动时间</td><td>{{ browser.startedAt or '未知' }}</td></tr>
       <tr><td>状态</td><td><span class="badge {% if keepalive_info.need_login %}badge-orange{% elif browser_ok %}badge-green{% else %}badge-red{% endif %}" id="browser-badge">{% if keepalive_info.need_login %}需重新登录{% elif browser_ok %}在线{% else %}离线{% endif %}</span></td></tr>
     </table>
@@ -93,7 +93,7 @@
     {% if browser %}
     <button type="button" id="btn-disconnect-browser" class="btn btn-outline"
       data-antd-post="/api/browser/disconnect"
-      data-antd-confirm="确认断开浏览器连接？需要重新启动登录才能爬取数据。"
+      data-antd-confirm="确认断开浏览器连接？断开后需重新登录才能同步数据。"
       data-antd-loading="正在断开…"
       data-antd-success="已断开"
       data-antd-reload="1"
@@ -102,19 +102,16 @@
   </div>
 
   {% if keepalive_info.need_login %}
-  <p style="color:var(--orange); font-size:13px;">DMS 需要重新登录，请在已打开的浏览器中完成登录。保活不会自动填账密。</p>
+  <p style="color:var(--orange); font-size:13px;">DMS 会话已失效，请在已打开的浏览器中重新登录。</p>
   {% elif not browser_ok and browser %}
-  <p style="color:var(--orange); font-size:13px;">浏览器在运行但 DMS 页面未打开，点击"启动登录"重新打开 DMS 页面。</p>
+  <p style="color:var(--orange); font-size:13px;">浏览器运行中，但 DMS 页面未打开，点击「启动登录」重新打开。</p>
   {% elif browser_ok %}
-  <p style="color:var(--turquoise); font-size:13px;">浏览器在线，可以执行爬取任务。登录后请在 DMS 中确认会话有效。</p>
+  <p style="color:var(--turquoise); font-size:13px;">浏览器在线，可执行数据同步任务。</p>
   {% endif %}
 </div>
 
 <div class="card">
   <h2>DMS 登录监控</h2>
-  <p style="color:var(--gray); font-size:13px; margin-bottom:12px;">
-    每 30 秒采样共享浏览器标签，收集「退出登录 / SSO / 会话过期」事件。不会把导航里的「退出登录」按钮当成已登出。
-  </p>
   <p style="font-size:14px; margin-bottom:8px;">
     当前：<strong id="session-monitor-status">—</strong>
     　今日退出：<strong id="session-monitor-count">0</strong>
@@ -289,10 +286,10 @@ function refreshDashboardStatus() {
         skipEl.textContent = '—';
         skipEl.style.color = 'var(--gray)';
       } else if (d.skip_crawl) {
-        skipEl.textContent = '跳过爬取';
+        skipEl.textContent = '使用最新数据';
         skipEl.style.color = 'var(--orange)';
       } else {
-        skipEl.textContent = '自动爬取';
+        skipEl.textContent = '自动同步';
         skipEl.style.color = 'var(--turquoise)';
       }
     }
@@ -300,13 +297,13 @@ function refreshDashboardStatus() {
     var card = document.getElementById('scheduler-status-card');
     if (d.mode === 'scheduled') {
       var crawlText = d.skip_crawl
-        ? '<span style="color:var(--orange);">跳过爬取（使用最新快照）</span>'
-        : '<span style="color:var(--turquoise);">自动爬取 DMS</span>';
+        ? '<span style="color:var(--orange);">使用最新数据</span>'
+        : '<span style="color:var(--turquoise);">自动同步 DMS</span>';
       card.innerHTML =
         '<div class="card" style="background: var(--color-notification-success-background); border-color: var(--ant-success-border);">' +
         '<h2>定时等候模式运行中</h2>' +
         '<p style="color:var(--gray);">下一次触发: ' + (d.next_fire || '计算中...') + '</p>' +
-        '<p style="color:var(--gray); font-size:13px;">爬取策略: ' + crawlText + '</p>' +
+        '<p style="color:var(--gray); font-size:13px;">同步策略: ' + crawlText + '</p>' +
         '<p style="color:var(--gray); font-size:13px;">10:00 告警+报表 | 17:00 全报表</p>' +
         '<a href="/mode" class="btn btn-danger btn-sm">停止</a>' +
         '</div>';
@@ -351,7 +348,7 @@ function launchBrowser() {
 }
 
 function disconnectBrowser() {
-  if (!confirm('确认断开浏览器连接？需要重新启动登录才能爬取数据。')) return;
+  if (!confirm('确认断开浏览器连接？断开后需重新登录才能同步数据。')) return;
   fetch('/api/browser/disconnect', {method: 'POST'}).then(r => r.json()).then(d => {
     location.reload();
   });

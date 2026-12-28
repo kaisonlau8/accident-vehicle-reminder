@@ -18,14 +18,14 @@
 {% if mode == 'scheduled' %}
 <div class="card" style="background: var(--color-notification-success-background); border-color: var(--ant-success-border);">
   <h2>定时等候模式运行中</h2>
-  <p style="margin-bottom:8px;">调度器已启动，等待 10:00 和 17:00 自动触发任务。</p>
+  <p style="margin-bottom:8px;">每日 10:00、17:00 自动执行。</p>
   <p style="color:var(--gray);" id="next-fire-info">下一次触发: <span id="next-fire-spin" class="antd-inline-spin" data-inline-spin="small"></span></p>
   <p style="margin-bottom:12px;">
-    爬取策略:
+    同步策略:
     {% if skip_crawl %}
-      <span style="color:var(--orange); font-weight:600;">跳过爬取（使用最新快照）</span>
+      <span style="color:var(--orange); font-weight:600;">使用最新数据</span>
     {% else %}
-      <span style="color:var(--turquoise); font-weight:600;">自动爬取 DMS</span>
+      <span style="color:var(--turquoise); font-weight:600;">自动同步 DMS</span>
     {% endif %}
   </p>
   <form method="post" action="/mode" data-antd-loading="正在停止定时等候…">
@@ -39,13 +39,13 @@
 
 <div class="card">
   <h2>定时等候模式</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">启动后台调度器，等到 10:00 自动执行告警+门店/区域报表，17:00 自动执行全报表。不会立即发送，按时间自动触发，常驻运行。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">每日 10:00 推送超期提醒与门店/区域报表，17:00 推送全量汇总报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在启动定时等候…">
     <input type="hidden" name="action" value="scheduled">
     <div class="form-row">
       <div class="form-group">
         <label class="checkbox">
-          <input type="checkbox" name="skip_crawl"> 跳过爬取（每次触发使用最新快照）
+          <input type="checkbox" name="skip_crawl"> 跳过同步，直接使用最新数据
         </label>
       </div>
     </div>
@@ -55,7 +55,7 @@
 
 <div class="card">
   <h2>测试模式（立即执行）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">所有消息（告警+报表+Excel）发给指定测试手机号，跑完 10:00+17:00 全部规则后退出。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">向指定测试手机号发送完整提醒与报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在执行测试…">
     <input type="hidden" name="action" value="test">
     <div class="form-row">
@@ -65,7 +65,7 @@
       </div>
       <div class="form-group">
         <label class="checkbox">
-          <input type="checkbox" name="skip_crawl"> 跳过爬取（使用最新快照）
+          <input type="checkbox" name="skip_crawl"> 跳过同步，直接使用最新数据
         </label>
       </div>
     </div>
@@ -75,13 +75,13 @@
 
 <div class="card">
   <h2>正式模式 — 10:00 任务（立即执行）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">爬取+导入+超期告警+门店/区域报表，按规则通知对应收件人。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">同步数据并推送超期提醒及门店、区域报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在执行 10:00 任务…">
     <input type="hidden" name="action" value="morning">
     <div class="form-row">
       <div class="form-group">
         <label class="checkbox">
-          <input type="checkbox" name="skip_crawl"> 跳过爬取（使用最新快照）
+          <input type="checkbox" name="skip_crawl"> 跳过同步，直接使用最新数据
         </label>
       </div>
     </div>
@@ -91,16 +91,13 @@
 
 <div class="card">
   <h2>正式模式 — 17:00 报表（立即执行）</h2>
-  <p style="color:var(--gray); margin-bottom:8px;">爬取+导入+门店/区域报表+全国报表+KPI，按规则通知对应收件人。</p>
-  <p style="color:var(--gray); margin-bottom:6px;">30天内事故工单7天完工率 = 7天内完工事故车辆数 / 全部事故工单数 * 100%</p>
-  <p style="color:var(--gray); margin-bottom:6px;">30天内事故工单10天完工率 = 10天内完工事故车辆数 / 全部事故工单数 * 100%</p>
-  <p style="color:var(--gray); margin-bottom:12px;">工单里不包含作废。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">同步数据并推送门店、区域及全国汇总报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在执行 17:00 报表…">
     <input type="hidden" name="action" value="evening">
     <div class="form-row">
       <div class="form-group">
         <label class="checkbox">
-          <input type="checkbox" name="skip_crawl"> 跳过爬取（使用最新快照）
+          <input type="checkbox" name="skip_crawl"> 跳过同步，直接使用最新数据
         </label>
       </div>
     </div>
@@ -111,7 +108,6 @@
 {% if mode != 'idle' and mode != 'scheduled' %}
 <div class="card">
   <h2>重置模式</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">将模式设为"未启动"，不中断正在执行的后台任务。</p>
   <form method="post" action="/mode" data-antd-loading="正在重置…">
     <input type="hidden" name="action" value="stop">
     <button type="submit" class="btn btn-outline">重置为未启动</button>

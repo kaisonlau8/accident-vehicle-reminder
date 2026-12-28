@@ -41,22 +41,21 @@ setInterval(function() {
 {% endif %}
 
 <div class="card">
-  <h2>爬取 DMS 数据</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">启动浏览器爬取维修工单，然后自动导入生成 JSON 快照。需要浏览器会话在线。</p>
+  <h2>同步 DMS 数据</h2>
+  <p style="color:var(--gray); margin-bottom:12px;">从 DMS 获取最新维修工单并更新数据。</p>
   <button type="button" class="btn btn-primary"
     data-antd-post="/api/crawl"
-    data-antd-loading="正在启动爬取…"
-    data-antd-success="爬取已开始"
+    data-antd-loading="正在同步数据…"
+    data-antd-success="数据同步已开始"
     data-antd-reload="1"
     onclick="fetch('/api/crawl',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.started)location.reload();})">
-    爬取数据
+    立即同步
   </button>
 </div>
 
 {% if xlsx_files %}
 <div class="card">
   <h2>导入已有 Excel</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">选择 output/ 中已爬取的 Excel 文件，直接导入生成 JSON 快照。</p>
   <div class="table-scroll" role="region" aria-label="可导入的 Excel 文件（可横向滚动）" tabindex="0">
   <table>
     <thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
@@ -85,14 +84,14 @@ setInterval(function() {
 
 <div class="card">
   <h2>执行 10:00 任务（测试模式）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">使用最新快照数据，所有消息发给指定测试手机号。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">仅发送至指定测试手机号。</p>
   <div class="form-row" style="flex-wrap:wrap;">
     <div class="form-group">
       <label>测试手机号</label>
       <input type="text" id="test-phone" placeholder="输入测试手机号">
     </div>
     <div class="form-group">
-      <label class="checkbox"><input type="checkbox" id="skip-crawl-test"> 跳过爬取</label>
+      <label class="checkbox"><input type="checkbox" id="skip-crawl-test"> 使用最新数据</label>
     </div>
   </div>
   <button type="button" class="btn btn-primary"
@@ -106,9 +105,9 @@ setInterval(function() {
 
 <div class="card">
   <h2>执行正式任务</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">按规则通知对应收件人，不替换手机号。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">按当前规则向对应收件人发送提醒与报表。</p>
   <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-    <label class="checkbox"><input type="checkbox" id="skip-crawl-formal"> 跳过爬取</label>
+    <label class="checkbox"><input type="checkbox" id="skip-crawl-formal"> 使用最新数据</label>
     <button type="button" class="btn btn-primary"
       data-antd-post="/api/run-morning"
       data-antd-body="buildFormalBody"
