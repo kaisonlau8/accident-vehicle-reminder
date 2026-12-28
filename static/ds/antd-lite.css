@@ -1451,8 +1451,9 @@ form.filters select:focus, form.filters input:focus {
 
 /* ---- 8.2 下拉选择（原生 select 换装：去系统外观，右侧本地 SVG 箭头） ---- */
 .ant-select {
-  appearance: none;
   -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
   height: var(--ant-control-height);
   padding: 4px 28px 4px 11px;
   font: var(--type-body);
@@ -1464,6 +1465,14 @@ form.filters select:focus, form.filters input:focus {
   cursor: pointer;
   max-width: 100%;
   transition: border-color .2s, box-shadow .2s;
+}
+.ant-select::-ms-expand { display: none; }
+@supports selector(select::picker-icon) {
+  select.ant-select::picker-icon,
+  .ant-select::picker-icon {
+    display: none !important;
+    content: none !important;
+  }
 }
 
 /* ---- 8.3 复选框 ---- */
