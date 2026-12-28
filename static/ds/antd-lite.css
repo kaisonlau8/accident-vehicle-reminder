@@ -166,7 +166,7 @@
   --shadow-card: 0 1px 1px 0 rgb(0 0 0 / 0.05);
   --shadow-dropdown: 0 1px 1px 0 rgb(0 0 0 / 0.04), 0 4px 4px 0 rgb(0 0 0 / 0.02);
   --shadow-button-primary: inset 0 1px 0 rgb(255 255 255 / 0.25), var(--shadow-xs);
-  --shadow-focus-ring: 0 0 0 2px var(--color-border-focus-ring);
+  --shadow-focus-ring: none;
 
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
                "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
@@ -390,11 +390,12 @@ img, svg { max-width: 100%; }
 a { color: var(--color-button-ghost-foreground); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* 键盘可达性：统一焦点环 */
-a:focus-visible, button:focus-visible, summary:focus-visible,
-input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 2px solid var(--color-border-focus-ring);
-  outline-offset: 2px;
+/* 明确弃用浏览器及自定义焦点框（全站页面统一不显示焦点框） */
+*, *::before, *::after,
+*:focus, *:focus-visible {
+  outline: 0 none !important;
+  outline-width: 0 !important;
+  outline-offset: 0 !important;
 }
 
 :where(h1) { font: var(--type-title-1); }
@@ -1438,8 +1439,7 @@ a.ant-btn-loading.is-locked { pointer-events: none; }
 .ant-input:focus, .ant-select:focus,
 form.filters select:focus, form.filters input:focus {
   outline: none;
-  border-color: var(--color-border-focus-ring);
-  box-shadow: var(--shadow-focus-ring);
+  box-shadow: none;
 }
 .ant-input[disabled], .ant-select[disabled] {
   color: var(--color-text-tertiary);
@@ -2919,8 +2919,6 @@ details > .ds-native-summary::before, details > .ds-native-summary::after,
 @media (hover: hover) {
   .ds-close:hover, .ant-notification-notice-close:hover { background: var(--color-background-primary-hover) !important; color: var(--color-text-primary); }
 }
-.ds-collapse-toggle:focus-visible, .ds-close:focus-visible,
-.ds-native-summary:focus-visible { outline: 2px solid var(--color-border-focus-ring); outline-offset: 2px; }
 .ds-link-icon { width: 14px; height: 14px; margin-left: 4px; vertical-align: -.15em; flex: none; }
 a.ds-page-link { cursor: pointer; }
 @media (hover: hover) {
@@ -2933,13 +2931,11 @@ a.ds-page-link { cursor: pointer; }
 }
 .sd-link { text-decoration: underline; text-underline-offset: 3px; }
 .ds-cell-action, .theater-row { cursor: pointer !important; }
-.ds-cell-action:focus-visible { background: var(--color-pill-tab-blue-selected-background) !important; }
 @media (hover: hover) {
   .ds-cell-action:hover { background: var(--color-pill-tab-blue-selected-background) !important; }
   .theater-row:hover td { background: var(--color-pill-tab-blue-selected-background) !important; }
 }
 .ds-cell-action, .theater-row td:first-child { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
-.ds-cell-action:focus-visible, .theater-row:focus-visible { outline: 2px solid var(--color-border-focus-ring); outline-offset: -2px; }
 @media (max-width: 860px) {
   .ds-filter { border: 1px solid var(--color-separator-border); background: var(--color-background-primary-default); }
   .ds-filter > .ds-collapse-toggle { display: flex; flex-wrap: nowrap; }
@@ -3070,19 +3066,11 @@ td:has(a.ds-page-link:active) {
               transform var(--ds-motion-fast) ease-out;
 }
 
-/* 键盘焦点：保留 2px 蓝色描边；点按（非 focus-visible）不留下焦点环 */
-:where([role="button"], [role="tab"], [role="menuitem"], .sd-clickable, .theater-row):focus-visible {
-  outline: 2px solid #1677ff;
-  outline-offset: 2px;
-}
-:where(
-  a[href], button, summary,
-  [role="button"], [role="tab"], [role="menuitem"],
-  .ds-collapse-toggle, .ds-native-summary, .tab-btn,
-  .burger, [data-burger], .nav-toggle, .ds-close,
-  .ds-subbar-back, .ds-cell-action, .theater-row, .sd-clickable
-):focus:not(:focus-visible) {
-  outline: none;
+/* 明确弃用浏览器及自定义焦点框（末尾兜底，覆盖各业务页面样式） */
+*:focus, *:focus-visible {
+  outline: 0 none !important;
+  outline-width: 0 !important;
+  outline-offset: 0 !important;
 }
 
 /* reduced-motion：不缩放，但保留底色/文字反馈 */
