@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}清除缓存 — 事故车提醒系统{% endblock %}
+{% block title %}清理缓存 — 事故车提醒系统{% endblock %}
 {% block content %}
-<h2 style="font-size:20px; margin-bottom:16px;">清除缓存和历史数据</h2>
+<h2 style="font-size:20px; margin-bottom:16px;">清理缓存与历史数据</h2>
 
-<p style="color:var(--red); margin-bottom:16px; font-weight:500;">此操作不可恢复，请谨慎选择！清除后相关数据将永久删除。</p>
+<p style="color:var(--red); margin-bottom:16px; font-weight:500;">此操作不可恢复，请谨慎选择！清理后相关数据将永久删除。</p>
 
 <div class="card">
-  <h2>选择要清除的项目</h2>
+  <h2>选择要清理的项目</h2>
 
   <form id="clear-form">
     <div class="checkbox" style="margin-bottom:8px;">
@@ -40,34 +40,34 @@
     <div class="checkbox" style="margin-bottom:8px;">
       <input type="checkbox" id="cb-output" name="targets" value="output">
       <label for="cb-output" style="font-size:14px;">
-        <strong>同步的源 Excel</strong> — 清除从 DMS 同步的原始工单表
+        <strong>已同步工单原表</strong> — 清理从 DMS 同步的原始工单 Excel
       </label>
     </div>
 
     <div class="checkbox" style="margin-bottom:8px;">
       <input type="checkbox" id="cb-recipients_cache" name="targets" value="recipients_cache">
       <label for="cb-recipients_cache" style="font-size:14px;">
-        <strong>联系人匹配缓存</strong> — 清除飞书账号匹配缓存，下次发送时自动重新匹配
+        <strong>联系人匹配缓存</strong> — 清理飞书账号匹配缓存，下次发送时自动重新匹配
       </label>
     </div>
 
     <div class="checkbox" style="margin-bottom:8px;">
       <input type="checkbox" id="cb-browser_state" name="targets" value="browser_state">
       <label for="cb-browser_state" style="font-size:14px;">
-        <strong>浏览器登录会话</strong> — 清除后需重新登录 DMS
+        <strong>DMS 同步会话</strong> — 清理后需重新登录 DMS
       </label>
     </div>
 
     <div class="checkbox" style="margin-bottom:16px;">
       <input type="checkbox" id="cb-run_manifest" name="targets" value="run_manifest">
       <label for="cb-run_manifest" style="font-size:14px;">
-        <strong>任务运行记录</strong> — 清除最近一次任务运行摘要
+        <strong>任务运行记录</strong> — 清理最近一次任务运行摘要
       </label>
     </div>
 
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-      <button type="button" id="btn-clear-selected" class="btn btn-danger" onclick="clearSelected()">清除选中项</button>
-      <button type="button" id="btn-clear-all" class="btn btn-danger" onclick="clearAll()">一键清除全部</button>
+      <button type="button" id="btn-clear-selected" class="btn btn-danger" onclick="clearSelected()">清理选中项</button>
+      <button type="button" id="btn-clear-all" class="btn btn-danger" onclick="clearAll()">一键清理全部</button>
       <span id="clear-result" style="color:var(--turquoise); font-size:14px;"></span>
     </div>
   </form>
@@ -75,8 +75,8 @@
 
 <div class="card">
   <h2>快捷操作</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">仅清除测试记录与缓存，保留已同步的工单表与登录会话。</p>
-  <button type="button" id="btn-clear-test" class="btn btn-primary" onclick="clearTestData()" title="告警历史 + 发送日志 + 收件人缓存 + 数据快照 + 报表">仅清除测试数据</button>
+  <p style="color:var(--gray); margin-bottom:12px;">仅清理测试记录与缓存，保留已同步的工单表与 DMS 同步会话。</p>
+  <button type="button" id="btn-clear-test" class="btn btn-primary" onclick="clearTestData()" title="告警提醒历史 + 发送记录 + 联系人匹配缓存 + 工单数据快照 + 已生成报表">仅清理测试数据</button>
 </div>
 
 {% endblock %}
@@ -88,21 +88,21 @@ function getSelected() {
 
 function showCleared(data) {
   var cleared = (data && data.cleared) || [];
-  var text = cleared.length ? ('已清除: ' + cleared.join(', ')) : '所选项目中没有可清除的文件';
+  var text = cleared.length ? ('已清理：' + cleared.join('、')) : '所选项目中没有可清理的数据';
   var result = document.getElementById('clear-result');
   if (result) result.textContent = text;
   if (window.AntdFeedback) {
-    AntdFeedback.notify({ type: 'success', message: '清除完成', description: text });
+    AntdFeedback.notify({ type: 'success', message: '清理完成', description: text });
   }
 }
 
 function doClear(targets) {
   if (targets.length === 0) {
-    if (window.AntdFeedback) AntdFeedback.message.warning('请至少选择一项要清除的数据');
-    else alert('请至少选择一项要清除的数据');
+    if (window.AntdFeedback) AntdFeedback.message.warning('请至少选择一项要清理的数据');
+    else alert('请至少选择一项要清理的数据');
     return;
   }
-  if (!confirm('确认清除？此操作不可恢复！')) return;
+  if (!confirm('确认清理？此操作不可恢复！')) return;
 
   fetch('/api/clear-cache', {
     method: 'POST',
@@ -132,12 +132,12 @@ function upgradeClearButton(id, pickTargets) {
   var api = AntdFeedback.mountButton(button, function () {
     var targets = pickTargets();
     if (!targets.length) {
-      AntdFeedback.message.warning('请至少选择一项要清除的数据');
+      AntdFeedback.message.warning('请至少选择一项要清理的数据');
       return;
     }
     AntdFeedback.confirm({
       title: '请确认',
-      content: '确认清除？此操作不可恢复！',
+      content: '确认清理？此操作不可恢复！',
       danger: true,
       onOk: function () {
         AntdFeedback.runAction(api, function () {
@@ -145,7 +145,7 @@ function upgradeClearButton(id, pickTargets) {
             showCleared(data);
             return data;
           });
-        }, { loading: '正在清除…', success: '' });
+        }, { loading: '正在清理…', success: '' });
       },
     });
   });

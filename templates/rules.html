@@ -35,7 +35,7 @@
 {% for rule in rules %}
 <div class="card {% if rule.id == 1 %}{% elif rule.id == 2 %}{% elif rule.id == 3 %}alert-yellow{% elif rule.id == 4 %}alert-orange{% elif rule.id == 5 %}alert-red{% endif %}">
   <h2>
-    Rule {{ rule.id }}: {{ rule.name }}
+    规则 {{ rule.id }}：{{ rule.name }}
     {% if rule.get('enabled', true) %}
       <span class="badge badge-green">启用</span>
     {% else %}
@@ -47,9 +47,13 @@
   <div class="ds-collapse" data-ds-title="规则详情">
   <table style="margin-top:8px;">
     <thead><tr><th>配置项</th><th>内容</th></tr></thead>
-    <tr><td style="width:120px;">触发</td><td>{{ rule.get('trigger', '') }} {% if rule.get('trigger_time') %}@ {{ rule.trigger_time }}{% endif %}{% if rule.get('trigger_times') %}@ {{ rule.trigger_times | join(', ') }}{% endif %}</td></tr>
-    <tr><td>收件人</td><td>{{ rule.get('recipient_display', '—') }}</td></tr>
-    <tr><td>消息类型</td><td>{{ rule.get('msg_type', '') }}</td></tr>
+    {% if rule.get('trigger_display') or rule.get('trigger_time') or rule.get('trigger_times') %}
+    <tr><td style="width:120px;">触发频率</td><td>{{ rule.get('trigger_display', '') }}{% if rule.get('trigger_time') %} {{ rule.trigger_time }}{% endif %}{% if rule.get('trigger_times') %} {{ rule.trigger_times | join('、') }}{% endif %}</td></tr>
+    {% endif %}
+    <tr><td style="width:120px;">收件人</td><td>{{ rule.get('recipient_display', '—') }}</td></tr>
+    {% if rule.get('msg_type_display') %}
+    <tr><td>消息类型</td><td>{{ rule.get('msg_type_display', '') }}</td></tr>
+    {% endif %}
     {% if rule.levels %}
     <tr><td>分级</td>
       <td>
@@ -59,8 +63,8 @@
       </td>
     </tr>
     {% endif %}
-    {% if rule.condition %}
-    <tr><td>过滤条件</td><td>{{ rule.condition }} → {{ rule.action }}</td></tr>
+    {% if rule.get('condition_display') %}
+    <tr><td>过滤条件</td><td>{{ rule.condition_display }} → {{ rule.action_display }}</td></tr>
     {% endif %}
   </table>
   </div>

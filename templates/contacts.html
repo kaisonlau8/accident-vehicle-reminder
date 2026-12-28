@@ -70,7 +70,7 @@
     <tr>
       <td>{{ item.key }}</td>
       <td>{{ item.phone }}</td>
-      <td>{% if item.resolved %}已解析{% else %}<span style="color:var(--red);">未解析</span>{% endif %}</td>
+      <td>{% if item.resolved %}已匹配{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
       <td>
         <form method="post" action="/contacts/national/delete" data-antd-loading="正在删除…" data-antd-confirm="确认删除全国收件人：{{ item.key | e }}？" onsubmit="return confirm('确认删除全国收件人：{{ item.key | e }}？');">
           <input type="hidden" name="key" value="{{ item.key }}">

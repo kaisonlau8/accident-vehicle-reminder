@@ -689,7 +689,7 @@ def _detect_available_browsers() -> list[dict]:
             "name": "custom",
             "path": env_path,
             "available": True,
-            "label": f"Chromium ({Path(env_path).name})",
+            "label": "内置浏览器",
             "default": True,
         })
     for name, path in DEFAULT_BROWSER_CANDIDATES.items():
@@ -839,10 +839,30 @@ def rules_page():
     """规则列表页面。"""
     rules = load_rules_config()
     stores_config = load_stores_config()
+    trigger_labels = {"daily": "每日"}
+    msg_type_labels = {
+        "card+file": "飞书卡片 + 报表附件",
+        "card": "飞书卡片",
+        "file": "报表附件",
+    }
+    condition_labels = {
+        "current_stage == '已作废'": "当前节点为「已作废」",
+    }
+    action_labels = {
+        "skip": "跳过不纳入统计与提醒",
+    }
     display_rules = []
     for rule in rules:
         display_rule = dict(rule)
         display_rule["recipient_display"] = _format_rule_recipients(rule, stores_config)
+        raw_trigger = str(rule.get("trigger") or "")
+        display_rule["trigger_display"] = trigger_labels.get(raw_trigger, raw_trigger)
+        raw_msg_type = str(rule.get("msg_type") or "")
+        display_rule["msg_type_display"] = msg_type_labels.get(raw_msg_type, raw_msg_type)
+        raw_cond = str(rule.get("condition") or "")
+        display_rule["condition_display"] = condition_labels.get(raw_cond, raw_cond)
+        raw_action = str(rule.get("action") or "")
+        display_rule["action_display"] = action_labels.get(raw_action, raw_action)
         display_rules.append(display_rule)
     return render_template(
         "rules.html",
@@ -876,7 +896,7 @@ def api_todo_settings():
         return denied
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return jsonify({"ok": False, "error": "invalid_json", "message": "需要 JSON 对象"}), 400
+        return jsonify({"ok": False, "error": "invalid_json", "message": "请求参数格式不正确"}), 400
     current = load_todo_config()
     merged = {
         "todo_for_supervisor": payload.get("todo_for_supervisor", current["todo_for_supervisor"]),
@@ -916,9 +936,15 @@ def rules_edit(rule_id):
         elif "trigger_time" in rule:
             rule["trigger_time"] = request.form.get("trigger_time", rule["trigger_time"])
 
-        # 更新 recipients
-        recipients_str = request.form.get("recipients", "")
-        rule["recipients"] = [r.strip() for r in recipients_str.split(",") if r.strip()]
+        # 更新 recipients（支持复选框多选及兼容旧逗号分隔提交）
+        raw_recipients = request.form.getlist("recipients")
+        parsed_recipients = []
+        for entry in raw_recipients:
+            for item in str(entry).split(","):
+                cleaned = item.strip()
+                if cleaned and cleaned not in parsed_recipients:
+                    parsed_recipients.append(cleaned)
+        rule["recipients"] = parsed_recipients
 
         # 保存
         with open(rules_path, "w", encoding="utf-8") as f:
@@ -1064,9 +1090,8 @@ def contacts_sync_bitable():
     try:
         result = sync_contacts_from_contacts()
         msg = (
-            f"同步成功：拉取 {result.get('record_count', 0)} 条，"
+            f"同步成功：同步 {result.get('record_count', 0)} 条，"
             f"写入门店 {result.get('store_count', 0)} 家"
-            + (f"，已备份 {result.get('backup')}" if result.get("backup") else "")
         )
         return redirect(url_for("contacts_page", sync_ok="1", sync_msg=msg))
     except Exception as exc:
@@ -1225,8 +1250,8 @@ def api_run_evening():
 
 @app.route("/api/crawl", methods=["POST"])
 def api_crawl():
-    """触发爬取。"""
-    success = _run_in_thread(_crawl_only, "爬取维修工单")
+    """触发数据同步。"""
+    success = _run_in_thread(_crawl_only, "同步 DMS 维修工单")
     return jsonify({"started": success})
 
 
@@ -1248,7 +1273,7 @@ def api_browser_launch():
             "browser": Path(existing_state["browserExecutable"]).stem if existing_state.get("browserExecutable") else "未知",
             "pid": existing_state["pid"],
             "port": port,
-            "message": "浏览器已在运行，直接使用当前会话",
+            "message": "同步会话已在运行，已连接当前会话",
         })
 
     try:
@@ -1272,7 +1297,7 @@ def api_browser_launch():
             start_new_session=True,
         )
     except Exception as exc:
-        return jsonify({"error": f"启动浏览器失败: {exc}"}), 500
+        return jsonify({"error": f"启动同步会话失败：{exc}"}), 500
 
     # 等待一下让浏览器启动
     time.sleep(3)
@@ -1289,9 +1314,9 @@ def api_browser_launch():
                 "browser": Path(recovered["browserExecutable"]).stem if recovered.get("browserExecutable") else "未知",
                 "pid": recovered["pid"],
                 "port": recovered["port"],
-                "message": "新浏览器因 profile 冲突退出，已自动连接到现有浏览器会话",
+                "message": "已自动连接到现有同步会话",
             })
-        return jsonify({"error": "浏览器启动后立即退出（可能已有同 profile 浏览器在运行）"}), 500
+        return jsonify({"error": "同步会话启动异常，请检查是否已有登录窗口在运行"}), 500
 
     # 写入浏览器状态
     state_file = RUNTIME_DIR / "browser-state.json"
@@ -1321,7 +1346,7 @@ def api_browser_launch():
         "browser": app_name,
         "pid": proc.pid,
         "port": port,
-        "message": f"{app_name} 已打开 DMS 系统，请在浏览器中手动登录",
+        "message": "已打开 DMS 登录页面，请手动完成登录",
     })
 
 
@@ -1367,7 +1392,7 @@ def _start_accident_scheduler(skip_crawl: bool = False) -> bool:
     scheduler_state["mode"] = "scheduled"
     scheduler_state["skip_crawl"] = bool(skip_crawl)
     if _internal_scheduler_disabled():
-        scheduler_state["next_fire"] = "由系统 cron 统一调度（00:00 / 10:00 / 17:00）"
+        scheduler_state["next_fire"] = "由系统定时任务统一调度（00:00 / 10:00 / 17:00）"
     else:
         t = threading.Thread(target=_run_scheduler_loop, kwargs={"skip_crawl": skip_crawl}, daemon=True)
         scheduler_state["scheduler_thread"] = t
@@ -1380,7 +1405,7 @@ def _start_accident_scheduler(skip_crawl: bool = False) -> bool:
 def api_start_scheduler():
     """启动定时等候模式。"""
     if scheduler_state["mode"] == "scheduled":
-        return jsonify({"error": "调度器已在运行", "skip_crawl": bool(scheduler_state.get("skip_crawl", False))})
+        return jsonify({"error": "定时等候已在运行", "skip_crawl": bool(scheduler_state.get("skip_crawl", False))})
     skip_crawl = bool(request.json.get("skip_crawl", False)) if request.json else False
     _start_accident_scheduler(skip_crawl=skip_crawl)
     return jsonify({"started": True, "skip_crawl": skip_crawl})
@@ -1399,7 +1424,7 @@ def api_import_xlsx():
     """导入指定 Excel。"""
     filename = request.json.get("filename", "") if request.json else ""
     if not filename:
-        return jsonify({"error": "缺少 filename"}), 400
+        return jsonify({"error": "请选择要导入的文件"}), 400
     xlsx_path = OUTPUT_DIR / filename
     if not xlsx_path.exists():
         return jsonify({"error": "文件不存在"}), 404
@@ -1419,44 +1444,55 @@ def api_clear_cache():
         if t == "alert_history":
             if ALERT_HISTORY_PATH.exists():
                 ALERT_HISTORY_PATH.unlink()
-                cleared.append("告警历史 (alert_history.json)")
+                cleared.append("告警提醒历史")
         elif t == "followup_log":
             path = FOLLOWUP_DIR / "followup_log.jsonl"
             if path.exists():
                 path.unlink()
-                cleared.append("发送日志 (followup_log.jsonl)")
+                cleared.append("发送记录")
         elif t == "repair_orders":
+            cnt = 0
             for f in REPAIR_ORDERS_DIR.glob("repair_orders_*.json"):
                 f.unlink()
-                cleared.append(f.name)
+                cnt += 1
+            if cnt:
+                cleared.append(f"工单数据快照（{cnt} 份）")
         elif t == "reports":
+            cnt = 0
             for f in REPORTS_DIR.glob("*.xlsx"):
                 f.unlink()
-                cleared.append(f.name)
+                cnt += 1
+            if cnt:
+                cleared.append(f"已生成报表（{cnt} 份）")
         elif t == "output":
+            cnt = 0
             for f in OUTPUT_DIR.glob("maintenance_orders_*.xlsx"):
                 f.unlink()
-                cleared.append(f.name)
+                cnt += 1
             crawl_manifest = OUTPUT_DIR / "crawl_manifest.json"
             if crawl_manifest.exists():
                 crawl_manifest.unlink()
-                cleared.append("crawl_manifest.json")
+            if cnt:
+                cleared.append(f"已同步工单原表（{cnt} 份）")
         elif t == "recipients_cache":
             path = CONFIG_DIR / "recipients.json"
             if path.exists():
                 path.unlink()
-                cleared.append("收件人缓存 (recipients.json)")
+                cleared.append("联系人匹配缓存")
         elif t == "browser_state":
             _stop_keepalive_process()
+            removed = False
             if RUNTIME_DIR.exists():
                 for f in RUNTIME_DIR.glob("*.json"):
                     f.unlink()
-                    cleared.append(f.name)
+                    removed = True
+            if removed:
+                cleared.append("DMS 同步会话")
         elif t == "run_manifest":
             path = DATA_DIR / "run_manifest.json"
             if path.exists():
                 path.unlink()
-                cleared.append("运行记录 (run_manifest.json)")
+                cleared.append("任务运行记录")
 
     return jsonify({"cleared": cleared})
 
@@ -1478,7 +1514,7 @@ def _run_test_mode(test_phone=_DEFAULT_TEST_PHONE, skip_crawl=False):
 
     print(f"[测试模式] 所有消息发送给 {test_phone}")
     if skip_crawl:
-        print("[测试模式] 跳过爬取，使用最新快照")
+        print("[测试模式] 跳过同步，使用最新工单数据")
         run_morning_alerts(skip_crawl=True, test_phone=test_phone)
         run_evening_reports(skip_crawl=True, test_phone=test_phone)
     else:
@@ -1504,9 +1540,9 @@ def _run_scheduler_loop(skip_crawl=False):
     scheduler_state["started_at"] = beijing_strftime("%Y-%m-%d %H:%M:%S")
     scheduler_state["skip_crawl"] = bool(skip_crawl)
 
-    crawl_label = "跳过爬取，使用最新快照" if skip_crawl else "自动爬取"
-    print("[定时等候模式] 调度器已启动（北京时间 UTC+8）")
-    print(f"  爬取策略 — {crawl_label}")
+    crawl_label = "跳过同步，使用最新工单数据" if skip_crawl else "自动同步 DMS"
+    print("[定时等候模式] 定时任务已启动（北京时间 UTC+8）")
+    print(f"  同步策略 — {crawl_label}")
     print("  00:00 — 从「猛士联络人」同步门店联系人")
     print(f"  10:00 — {crawl_label} + 超期告警 + 门店/区域报表")
     print(f"  17:00 — {crawl_label} + 门店/区域报表 + 全国报表")
@@ -1578,13 +1614,13 @@ def _stop_scheduler():
 
 
 def _crawl_only():
-    """仅爬取。"""
+    """仅同步 DMS 数据。"""
     from scheduler import _crawl_and_import
     data = _crawl_and_import()
     if data:
-        print(f"爬取完成: {data.get('total_records', 0)} 条记录")
+        print(f"同步完成: {data.get('total_records', 0)} 条记录")
     else:
-        print("[ERROR] 爬取失败")
+        print("[ERROR] 数据同步失败")
 
 
 def _import_only(xlsx_path: str):

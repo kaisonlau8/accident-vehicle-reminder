@@ -20,7 +20,7 @@
     <div class="num" id="browser-status" style="color:{% if keepalive_info.need_login %}var(--orange){% elif browser_ok %}var(--turquoise){% else %}var(--red){% endif %};">
       {% if keepalive_info.need_login %}需重新登录{% elif browser_ok %}在线{% else %}离线{% endif %}
     </div>
-    <div class="label">浏览器会话</div>
+    <div class="label">同步会话</div>
   </div>
   <div class="stat">
     <div class="num">{{ snap_info.get('date', '无') }}</div>
@@ -47,7 +47,7 @@
     </div>
     <div class="label" id="keepalive-detail">
       {% if keepalive_info.need_login %}
-      请在浏览器中完成 DMS 登录
+      请重新完成 DMS 登录
       {% elif keepalive_info.running and keepalive_info.next_refresh_at_epoch %}
       下次刷新 {{ keepalive_info.seconds_left }} 秒
       {% elif keepalive_info.running %}
@@ -60,26 +60,23 @@
 </div>
 
 <div class="card">
-  <h2>浏览器管理</h2>
+  <h2>DMS 同步会话</h2>
   <div id="browser-detail" style="margin-bottom:12px;">
     {% if browser %}
-    <div class="ds-collapse" data-ds-title="浏览器属性">
+    <div class="ds-collapse" data-ds-title="会话详情">
     <table style="width:auto;">
-      <thead><tr><th>属性</th><th>内容</th></tr></thead>
-      <tr><td style="width:100px;">浏览器</td><td>{{ Path(browser.browserExecutable).stem if browser.browserExecutable else '未知' }}</td></tr>
-      <tr><td>PID</td><td>{{ browser.pid }}</td></tr>
-      <tr><td>连接端口</td><td>{{ browser.port }}</td></tr>
+      <thead><tr><th>项目</th><th>状态</th></tr></thead>
+      <tr><td style="width:100px;">会话状态</td><td><span class="badge {% if keepalive_info.need_login %}badge-orange{% elif browser_ok %}badge-green{% else %}badge-red{% endif %}" id="browser-badge">{% if keepalive_info.need_login %}需重新登录{% elif browser_ok %}在线{% else %}离线{% endif %}</span></td></tr>
       <tr><td>启动时间</td><td>{{ browser.startedAt or '未知' }}</td></tr>
-      <tr><td>状态</td><td><span class="badge {% if keepalive_info.need_login %}badge-orange{% elif browser_ok %}badge-green{% else %}badge-red{% endif %}" id="browser-badge">{% if keepalive_info.need_login %}需重新登录{% elif browser_ok %}在线{% else %}离线{% endif %}</span></td></tr>
     </table>
     </div>
     {% else %}
-    <p style="color:var(--gray);">尚未连接浏览器，请选择浏览器并启动登录。</p>
+    <p style="color:var(--gray);">尚未建立 DMS 同步会话，请选择登录方式并启动登录。</p>
     {% endif %}
   </div>
 
   <div class="browser-actions">
-    <label for="browser-select" style="font-size:14px;">选择浏览器:</label>
+    <label for="browser-select" style="font-size:14px;">登录方式:</label>
     <select id="browser-select" class="ant-select">
       {% for b in available_browsers %}
       {% if b.available %}
@@ -93,7 +90,7 @@
     {% if browser %}
     <button type="button" id="btn-disconnect-browser" class="btn btn-outline"
       data-antd-post="/api/browser/disconnect"
-      data-antd-confirm="确认断开浏览器连接？断开后需重新登录才能同步数据。"
+      data-antd-confirm="确认断开当前同步会话？断开后需重新登录 DMS 才能同步数据。"
       data-antd-loading="正在断开…"
       data-antd-success="已断开"
       data-antd-reload="1"
@@ -102,11 +99,11 @@
   </div>
 
   {% if keepalive_info.need_login %}
-  <p style="color:var(--orange); font-size:13px;">DMS 会话已失效，请在已打开的浏览器中重新登录。</p>
+  <p style="color:var(--orange); font-size:13px;">DMS 会话已失效，请在登录窗口重新完成登录。</p>
   {% elif not browser_ok and browser %}
-  <p style="color:var(--orange); font-size:13px;">浏览器运行中，但 DMS 页面未打开，点击「启动登录」重新打开。</p>
+  <p style="color:var(--orange); font-size:13px;">同步会话运行中，但 DMS 页面未打开，点击「启动登录」重新打开。</p>
   {% elif browser_ok %}
-  <p style="color:var(--turquoise); font-size:13px;">浏览器在线，可执行数据同步任务。</p>
+  <p style="color:var(--turquoise); font-size:13px;">同步会话在线，可执行数据同步任务。</p>
   {% endif %}
 </div>
 
@@ -118,8 +115,8 @@
     　最近变化：<span id="session-monitor-changed" style="color:var(--gray)">—</span>
   </p>
   <div class="table-scroll ds-collapse" data-ds-title="登录事件"><table>
-    <thead><tr><th>时间</th><th>状态</th><th>来源</th><th>页面</th><th>依据</th></tr></thead>
-    <tbody id="session-monitor-events" data-ds-skeleton><tr><td colspan="5" style="color:var(--gray)"><span id="session-monitor-spin" class="antd-inline-spin" data-inline-spin="small"></span> 加载中</td></tr></tbody>
+    <thead><tr><th>时间</th><th>状态</th><th>检查方式</th><th>页面</th></tr></thead>
+    <tbody id="session-monitor-events" data-ds-skeleton><tr><td colspan="4" style="color:var(--gray)"><span id="session-monitor-spin" class="antd-inline-spin" data-inline-spin="small"></span> 加载中</td></tr></tbody>
   </table></div>
 </div>
 
@@ -143,7 +140,7 @@
 
 {% if snap_info %}
 <div class="card">
-  <h2>数据快照 <span class="badge badge-blue">{{ snap_info.file }}</span></h2>
+  <h2>数据快照 {% if snap_info.date %}<span class="badge badge-blue">{{ snap_info.date }}</span>{% endif %}</h2>
   <div class="grid">
     <div class="stat"><div class="num">{{ snap_info.total_records }}</div><div class="label">总记录数</div></div>
     <div class="stat"><div class="num">{{ snap_info.accident_records }}</div><div class="label">事故车数</div></div>
@@ -169,10 +166,10 @@
     {% for log in recent_logs %}
     <tr>
       <td>{{ log.ts }}</td>
-      <td>Rule {{ log.rule }}</td>
+      <td>规则 {{ log.rule }}</td>
       <td>{{ log.get('vin', log.get('store_code', log.get('region', ''))) }}</td>
       <td>{{ log.phone }}</td>
-      <td><span class="badge {% if log.status == 'sent' %}badge-green{% else %}badge-red{% endif %}">{{ log.status }}</span></td>
+      <td><span class="badge {% if log.status == 'sent' %}badge-green{% else %}badge-red{% endif %}">{{ '已发送' if log.status == 'sent' else ('失败' if log.status == 'failed' else log.status) }}</span></td>
     </tr>
     {% endfor %}
     </tbody>
@@ -200,7 +197,7 @@ function renderKeepaliveStatus() {
   if (keepaliveNeedLogin) {
     statusEl.textContent = '需重新登录';
     statusEl.style.color = 'var(--orange)';
-    detailEl.textContent = '请在浏览器中完成 DMS 登录';
+    detailEl.textContent = '请重新完成 DMS 登录';
     return;
   }
 
@@ -240,7 +237,8 @@ function renderSessionMonitor(m) {
   var table = document.getElementById('session-monitor-events');
   clearMonitorSpin();
   if (!statusEl || !m) return;
-  var labels = {logged_in:'已登录', logged_out:'退出登录', missing:'无标签', offline:'浏览器离线', other:'其他'};
+  var labels = {logged_in:'已登录', logged_out:'退出登录', missing:'未打开页面', offline:'会话离线', other:'其他'};
+  var sourceLabels = {watchdog:'定时巡检', poll:'状态检查', 'hard-refresh':'会话保活', keepalive:'会话保活'};
   var status = (m.current && m.current.status) || 'other';
   statusEl.textContent = labels[status] || status;
   statusEl.style.color = status === 'logged_out' ? 'var(--orange)' : (status === 'logged_in' ? 'var(--turquoise)' : 'var(--gray)');
@@ -249,10 +247,10 @@ function renderSessionMonitor(m) {
   if (table) {
     var events = (m.recent || []).slice().reverse();
     table.innerHTML = events.length ? events.map(function (e) {
-      var page = (e.title || e.url || '').slice(0, 48);
-      var marks = (e.markers || []).join(', ');
-      return '<tr><td>' + (e.at || '') + '</td><td>' + (labels[e.status] || e.status) + '</td><td>' + (e.source || '') + '</td><td title="' + (e.url || '') + '">' + page + '</td><td>' + marks + '</td></tr>';
-    }).join('') : '<tr><td colspan="5" style="color:var(--gray)">尚无记录</td></tr>';
+      var page = (e.title || (e.status === 'logged_in' ? 'DMS 系统' : '—')).slice(0, 48);
+      var src = sourceLabels[e.source] || '状态检查';
+      return '<tr><td>' + (e.at || '') + '</td><td>' + (labels[e.status] || e.status) + '</td><td>' + src + '</td><td>' + page + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" style="color:var(--gray)">尚无记录</td></tr>';
   }
 }
 
@@ -313,7 +311,7 @@ function refreshDashboardStatus() {
   }).catch(function () {
     clearMonitorSpin();
     var table = document.getElementById('session-monitor-events');
-    if (table) table.innerHTML = '<tr><td colspan="5" style="color:var(--gray)">状态加载失败</td></tr>';
+    if (table) table.innerHTML = '<tr><td colspan="4" style="color:var(--gray)">状态加载失败</td></tr>';
     if (!statusErrorShown && window.AntdFeedback) {
       statusErrorShown = true;
       AntdFeedback.message.error('系统状态加载失败');
@@ -327,7 +325,7 @@ refreshDashboardStatus();
 setInterval(renderKeepaliveStatus, 1000);
 setInterval(refreshDashboardStatus, 10000);
 
-// 启动浏览器。Ant Design 可用时换成带 loading 的 Button；否则保留这段 alert 回退。
+// 启动同步会话。Ant Design 可用时换成带 loading 的 Button；否则保留这段 alert 回退。
 function launchBrowser() {
   var browser = document.getElementById('browser-select').value;
   fetch('/api/browser/launch', {
@@ -336,19 +334,19 @@ function launchBrowser() {
     body: JSON.stringify({browser: browser})
   }).then(r => r.json()).then(d => {
     if (d.launched) {
-      alert(d.message + '\n\n浏览器: ' + d.browser + '\nPID: ' + d.pid + '\n端口: ' + d.port);
+      alert(d.message || '同步会话已启动，请完成 DMS 登录');
       location.reload();
     } else if (d.reused) {
-      alert(d.message || '浏览器已在运行，直接使用当前会话');
+      alert(d.message || '同步会话已在运行，已连接当前会话');
       location.reload();
     } else {
-      alert('启动失败: ' + (d.error || '未知错误'));
+      alert('启动失败：' + (d.error || '未知错误'));
     }
   });
 }
 
 function disconnectBrowser() {
-  if (!confirm('确认断开浏览器连接？断开后需重新登录才能同步数据。')) return;
+  if (!confirm('确认断开当前同步会话？断开后需重新登录 DMS 才能同步数据。')) return;
   fetch('/api/browser/disconnect', {method: 'POST'}).then(r => r.json()).then(d => {
     location.reload();
   });
@@ -362,19 +360,14 @@ function disconnectBrowser() {
     AntdFeedback.runAction(api, function () {
       return AntdFeedback.postJson('/api/browser/launch', { browser: browser }).then(function (data) {
         if (!data.launched) throw new Error(data.error || '启动失败');
-        var lines = [];
-        if (data.message) lines.push(data.message);
-        if (data.browser) lines.push('浏览器：' + data.browser);
-        if (data.pid) lines.push('PID：' + data.pid);
-        if (data.port) lines.push('端口：' + data.port);
         AntdFeedback.notify({
           type: 'success',
-          message: data.reused ? '已连接现有浏览器' : '浏览器已启动',
-          description: lines.join('\n'),
+          message: data.reused ? '已连接现有同步会话' : '同步会话已启动',
+          description: data.message || '请完成 DMS 登录',
         });
         return data;
       });
-    }, { loading: '正在启动浏览器…', success: '', reload: true, reloadDelay: 1000 });
+    }, { loading: '正在启动同步会话…', success: '', reload: true, reloadDelay: 1000 });
   });
 })();
 </script>

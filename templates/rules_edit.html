@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}编辑 Rule {{ rule_id }} — 事故车提醒系统{% endblock %}
+{% block title %}编辑规则 {{ rule_id }} — 事故车提醒系统{% endblock %}
 {% block content %}
-<h2 style="font-size:20px; margin-bottom:16px;">编辑 Rule {{ rule_id }}</h2>
+<h2 style="font-size:20px; margin-bottom:16px;">编辑规则 {{ rule_id }}</h2>
 
 <form method="post" action="/rules/edit/{{ rule_id }}" data-antd-loading="正在保存规则…">
 <div class="card">
@@ -53,8 +53,22 @@
   {% endif %}
 
   <div class="form-group">
-    <label>收件人角色（逗号分隔）</label>
-    <input type="text" name="recipients" value="{{ rule.recipients | join(', ') }}" placeholder="如 remind_all, supervisor">
+    <label>收件人角色</label>
+    {% set cur_recips = rule.recipients or [] %}
+    <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:center;">
+      <label class="checkbox" style="margin-bottom:0; font-weight:400;">
+        <input type="checkbox" name="recipients" value="store_service_manager" {% if 'store_service_manager' in cur_recips or 'remind_all' in cur_recips %}checked{% endif %}>
+        门店售后负责人
+      </label>
+      <label class="checkbox" style="margin-bottom:0; font-weight:400;">
+        <input type="checkbox" name="recipients" value="supervisor" {% if 'supervisor' in cur_recips %}checked{% endif %}>
+        区域督导
+      </label>
+      <label class="checkbox" style="margin-bottom:0; font-weight:400;">
+        <input type="checkbox" name="recipients" value="national" {% if 'national' in cur_recips %}checked{% endif %}>
+        全国收件人
+      </label>
+    </div>
   </div>
 
   <div style="display:flex; gap:8px;">

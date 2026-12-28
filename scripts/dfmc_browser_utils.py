@@ -131,7 +131,7 @@ BROWSER_PROCESS_MARKERS = (
 )
 
 BROWSER_LABELS = {
-    "chromium": "Chromium (Playwright)",
+    "chromium": "内置浏览器",
     "chrome": "Google Chrome",
     "edge": "Microsoft Edge",
 }
