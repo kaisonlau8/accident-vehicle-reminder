@@ -1494,11 +1494,11 @@ select:not([multiple]):not([size]),
   -moz-appearance: none;
   appearance: none;
   height: var(--ant-control-height);
-  padding: 0 38px 0 12px;
+  padding: 7px 38px 7px 12px;
   font-family: var(--font-sans);
   font-size: var(--text-body);
   font-weight: 400;
-  line-height: normal;
+  line-height: 20px;
   vertical-align: middle;
   color: var(--ant-color-text);
   background-color: var(--ant-color-bg-container);
@@ -1534,8 +1534,9 @@ select:not([multiple]):not([size]):disabled,
 }
 .ant-select-sm {
   height: var(--ant-control-height-sm);
-  padding: 0 30px 0 10px;
+  padding: 4px 30px 4px 10px;
   font-size: var(--ant-font-size-table);
+  line-height: 18px;
   border-radius: var(--radius-lg);
   background-position: right 4px center;
   background-size: 18px 18px;
@@ -2206,10 +2207,10 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
   .ant-select, select:not([multiple]):not([size]) {
     min-height: var(--ant-control-height-mobile);
     height: var(--ant-control-height-mobile);
-    padding: 0 42px 0 14px;
+    padding: 10px 42px 10px 14px;
     background-position: right 9px center;
     background-size: 24px 24px;
-    line-height: normal;
+    line-height: 22px;
   }
   .ant-btn-sm, .btn-sm { min-height: var(--ant-control-height-mobile); }
   .ant-pagination .ant-pagination-item { min-width: var(--ant-control-height-mobile); height: var(--ant-control-height-mobile); }
@@ -2517,10 +2518,10 @@ input[type="text"], input[type="password"], input[type="search"], input[type="da
   select:not([multiple]):not([size]) {
     min-height: var(--ant-control-height-mobile);
     height: var(--ant-control-height-mobile);
-    padding: 0 42px 0 14px;
+    padding: 10px 42px 10px 14px;
     background-position: right 9px center;
     background-size: 24px 24px;
-    line-height: normal;
+    line-height: 22px;
   }
   .ant-chip { min-height: var(--ant-control-height-mobile); height: auto; }
   .ant-check-hit { min-width: var(--ant-control-height-mobile); min-height: var(--ant-control-height-mobile); }
