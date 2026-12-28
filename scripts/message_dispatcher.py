@@ -22,17 +22,20 @@ from feishu_client import (
     build_national_summary_card,
 )
 from time_utils import beijing_strftime
+from rule_engine import load_todo_config, normalize_todo_config
 
 try:
     from mhero_auth.feishu_todo import (
         FeishuTodoClient,
         FeishuTodoResult,
         from_env as _todo_client_from_env,
+        should_create_todo as _shared_should_create_todo,
     )
 except ImportError:  # pragma: no cover - mhero_auth 未安装时优雅降级
     FeishuTodoClient = None  # type: ignore[assignment]
     FeishuTodoResult = None  # type: ignore[assignment]
     _todo_client_from_env = None  # type: ignore[assignment]
+    _shared_should_create_todo = None  # type: ignore[assignment]
 
 _DEFAULT_FOLLOWUP_DIR = Path(__file__).resolve().parent.parent / "data" / "followup"
 FOLLOWUP_DIR = _DEFAULT_FOLLOWUP_DIR
@@ -113,7 +116,29 @@ def _create_todo_client(*, dry_run: bool = False):
         return None
 
 
-def _build_rule1_todo_fields(alert: dict, snapshot_date: str = "") -> tuple[str, str, str]:
+def _resolve_todo_config(todo_config: dict | None = None) -> dict[str, bool]:
+    if todo_config is not None:
+        return normalize_todo_config(todo_config)
+    return load_todo_config()
+
+
+def _should_create_todo_for_role(role: str, todo_cfg: dict[str, bool]) -> bool:
+    if _shared_should_create_todo is not None:
+        return _shared_should_create_todo(role, todo_cfg)
+    norm = str(role or "").strip().lower()
+    if norm in ("store", "service_manager", "manager"):
+        return bool(todo_cfg.get("todo_for_store", True))
+    if norm in ("supervisor", "admin", "national"):
+        return bool(todo_cfg.get("todo_for_supervisor", False))
+    return bool(todo_cfg.get("todo_for_store") or todo_cfg.get("todo_for_supervisor"))
+
+
+def _build_rule1_todo_fields(
+    alert: dict,
+    snapshot_date: str = "",
+    *,
+    role: str = "store",
+) -> tuple[str, str, str]:
     """构造 Rule 1 事故车超期告警对应的飞书 Todo (summary, description, due_at)。"""
     level = alert.get("level") or {}
     level_label = str(level.get("label") or "超期").strip()
@@ -122,7 +147,10 @@ def _build_rule1_todo_fields(alert: dict, snapshot_date: str = "") -> tuple[str,
     vin_short = vin[-8:] if vin else ""
     days_in_shop = alert.get("days_in_shop", 0)
 
-    summary = f"{level_label}事故车：{store_name} {vin_short}（已进店{days_in_shop}天）"
+    if role == "supervisor":
+        summary = f"{level_label}事故车（督导跟进）：{store_name} {vin_short}（已进店{days_in_shop}天）"
+    else:
+        summary = f"{level_label}事故车：{store_name} {vin_short}（已进店{days_in_shop}天）"
 
     desc_parts: list[str] = []
     msg = str(alert.get("message") or "").strip()
@@ -134,6 +162,8 @@ def _build_rule1_todo_fields(alert: dict, snapshot_date: str = "") -> tuple[str,
     if first_alert_date:
         meta_parts.append(f"首次提醒日：{first_alert_date}")
     meta_parts.append(f"累计提醒次数：第{alert_count}次")
+    if role == "supervisor":
+        meta_parts.append("角色：区域督导跟进")
     desc_parts.append(" | ".join(meta_parts))
     description = "\n".join(desc_parts)
 
@@ -211,6 +241,9 @@ def _complete_single_todo(
         task_guids = entry.get("task_guids")
         if isinstance(task_guids, dict):
             task_guids.pop(open_id, None)
+        task_roles = entry.get("task_roles")
+        if isinstance(task_roles, dict):
+            task_roles.pop(open_id, None)
         completed_map = entry.setdefault("completed_task_guids", {})
         if isinstance(completed_map, dict):
             completed_map[open_id] = {
@@ -326,8 +359,16 @@ def dispatch_alerts(
     todo_client=None,
     complete_resolved: bool = True,
     alert_history_path: Path | None = None,
+    todo_config: dict | None = None,
 ) -> dict:
-    """发送 Rule 1 的分级告警消息（卡片格式）并同步收件人飞书 Todo（含自动闭环）。"""
+    """发送 Rule 1 的分级告警消息（卡片格式）并按待办配置同步收件人飞书 Todo（含自动闭环）。
+
+    默认配置：todo_for_supervisor=False, todo_for_store=True（仅为门店联络人创建 Todo，不为督导创建 Todo）。
+    """
+    todo_cfg = _resolve_todo_config(todo_config)
+    create_store_todo = _should_create_todo_for_role("store", todo_cfg)
+    create_supervisor_todo = _should_create_todo_for_role("supervisor", todo_cfg)
+
     if dry_run:
         return {
             "total_sent": 0,
@@ -338,6 +379,7 @@ def dispatch_alerts(
             "todo_failed": 0,
             "todo_permission_denied": 0,
             "todo_skipped": 0,
+            "todo_config": todo_cfg,
             "dry_run": True,
         }
 
@@ -359,24 +401,104 @@ def dispatch_alerts(
         history = _load_alert_history(alert_history_path)
 
     active_vins: set[str] = set()
-    resolved_open_ids_by_vin: dict[str, set[str]] = {}
+    desired_open_ids_by_vin: dict[str, set[str]] = {}
     failed_resolution_vins: set[str] = set()
     origin_url = _origin_url()
     permission_blocked = False
+
+    def _upsert_for_recipient(
+        *,
+        vin: str,
+        alert: dict,
+        open_id: str,
+        role: str,
+        summary: str,
+        description: str,
+        due_date: str,
+    ) -> tuple[str, str, str]:
+        nonlocal history_dirty, todo_created, todo_updated, todo_skipped, todo_failed, todo_permission_denied, permission_blocked
+        if client is None:
+            todo_skipped += 1
+            return "", "skipped", ""
+        if permission_blocked:
+            todo_permission_denied += 1
+            return "", "permission_denied", ""
+
+        entry = history.get(vin)
+        if not isinstance(entry, dict):
+            entry = {
+                "first_alert_date": str(alert.get("first_alert_date") or due_date),
+                "alert_count": int(alert.get("alert_count") or 1),
+            }
+            history[vin] = entry
+            history_dirty = True
+        task_guids = entry.get("task_guids")
+        if not isinstance(task_guids, dict):
+            task_guids = {}
+            entry["task_guids"] = task_guids
+        task_roles = entry.get("task_roles")
+        if not isinstance(task_roles, dict):
+            task_roles = {}
+            entry["task_roles"] = task_roles
+        existing_guid = str(task_guids.get(open_id) or "").strip()
+        dedup_key = f"rule1:{vin}:{open_id}" if role == "store" else f"rule1:supervisor:{vin}:{open_id}"
+
+        try:
+            todo_res = client.upsert_todo(
+                existing_task_guid=existing_guid,
+                summary=summary,
+                assignee_open_ids=[open_id],
+                description=description,
+                due_at=due_date,
+                origin_name=_TODO_ORIGIN_NAME,
+                origin_url=origin_url,
+                system=_TODO_SYSTEM_NAME,
+                dedup_key=dedup_key,
+            )
+        except Exception as exc:  # noqa: BLE001
+            todo_failed += 1
+            return "", "error", str(exc)
+
+        todo_action = getattr(todo_res, "action", "") or ""
+        if getattr(todo_res, "ok", False):
+            saved_guid = str(getattr(todo_res, "task_guid", "") or existing_guid).strip()
+            if saved_guid:
+                if task_guids.get(open_id) != saved_guid or task_roles.get(open_id) != role:
+                    task_guids[open_id] = saved_guid
+                    task_roles[open_id] = role
+                    history_dirty = True
+            if todo_action == "created":
+                todo_created += 1
+            elif todo_action == "updated":
+                todo_updated += 1
+            else:
+                todo_skipped += 1
+            return saved_guid, todo_action, ""
+
+        todo_error = str(getattr(todo_res, "error", "") or "")
+        if getattr(todo_res, "permission_missing", False):
+            todo_permission_denied += 1
+            permission_blocked = True
+        elif todo_action in ("disabled", "skipped"):
+            todo_skipped += 1
+        else:
+            todo_failed += 1
+        return "", todo_action, todo_error
 
     for alert in alerts:
         vin = str(alert.get("vin") or "").strip()
         if vin:
             active_vins.add(vin)
+            desired_open_ids_by_vin.setdefault(vin, set())
         targets = _targets(alert.get("recipient_phones", []))
         card = build_alert_card(alert)
-        summary, description, due_date = _build_rule1_todo_fields(alert, snapshot_date or "")
+        summary_store, desc_store, due_date = _build_rule1_todo_fields(alert, snapshot_date or "", role="store")
 
         for target in targets:
             phone = target.get("phone") or ""
             open_id = _resolve_target(target)
             if not open_id:
-                if vin:
+                if vin and create_store_todo:
                     failed_resolution_vins.add(vin)
                 _log_followup({
                     "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
@@ -386,9 +508,6 @@ def dispatch_alerts(
                 total_failed += 1
                 continue
 
-            if vin:
-                resolved_open_ids_by_vin.setdefault(vin, set()).add(open_id)
-
             result = send_card_message(open_id, card)
             success = result is not None
 
@@ -397,67 +516,20 @@ def dispatch_alerts(
             todo_error = ""
 
             if allow_todo and vin:
-                if client is None:
-                    todo_action = "skipped"
-                    todo_skipped += 1
-                elif permission_blocked:
-                    todo_action = "permission_denied"
-                    todo_permission_denied += 1
+                if create_store_todo:
+                    desired_open_ids_by_vin[vin].add(open_id)
+                    task_guid, todo_action, todo_error = _upsert_for_recipient(
+                        vin=vin,
+                        alert=alert,
+                        open_id=open_id,
+                        role="store",
+                        summary=summary_store,
+                        description=desc_store,
+                        due_date=due_date,
+                    )
                 else:
-                    entry = history.get(vin)
-                    if not isinstance(entry, dict):
-                        entry = {
-                            "first_alert_date": str(alert.get("first_alert_date") or due_date),
-                            "alert_count": int(alert.get("alert_count") or 1),
-                        }
-                        history[vin] = entry
-                        history_dirty = True
-                    task_guids = entry.get("task_guids")
-                    if not isinstance(task_guids, dict):
-                        task_guids = {}
-                        entry["task_guids"] = task_guids
-                    existing_guid = str(task_guids.get(open_id) or "").strip()
-
-                    try:
-                        todo_res = client.upsert_todo(
-                            existing_task_guid=existing_guid,
-                            summary=summary,
-                            assignee_open_ids=[open_id],
-                            description=description,
-                            due_at=due_date,
-                            origin_name=_TODO_ORIGIN_NAME,
-                            origin_url=origin_url,
-                            system=_TODO_SYSTEM_NAME,
-                            dedup_key=f"rule1:{vin}:{open_id}",
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        todo_action = "error"
-                        todo_error = str(exc)
-                        todo_failed += 1
-                    else:
-                        todo_action = getattr(todo_res, "action", "") or ""
-                        if getattr(todo_res, "ok", False):
-                            saved_guid = str(getattr(todo_res, "task_guid", "") or existing_guid).strip()
-                            if saved_guid:
-                                task_guid = saved_guid
-                                if task_guids.get(open_id) != saved_guid:
-                                    task_guids[open_id] = saved_guid
-                                    history_dirty = True
-                            if todo_action == "created":
-                                todo_created += 1
-                            elif todo_action == "updated":
-                                todo_updated += 1
-                            else:
-                                todo_skipped += 1
-                        else:
-                            todo_error = str(getattr(todo_res, "error", "") or "")
-                            if getattr(todo_res, "permission_missing", False):
-                                todo_permission_denied += 1
-                                permission_blocked = True
-                            elif todo_action in ("disabled", "skipped"):
-                                todo_skipped += 1
-                            else:
-                                todo_failed += 1
+                    todo_action = "disabled_by_config"
+                    todo_skipped += 1
             elif test_mode:
                 todo_action = "skipped_test_mode"
                 todo_skipped += 1
@@ -480,7 +552,51 @@ def dispatch_alerts(
             total_failed += 1 if not success else 0
             time.sleep(0.3)
 
-    # 若仍在超期列表中的 VIN 更换了门店售后负责人（且无解析失败），关闭旧负责人的历史 Todo
+        # 仅当显式开启 todo_for_supervisor 时，为门店对应区域督导创建/更新 Todo（默认关闭）
+        if allow_todo and vin and create_supervisor_todo:
+            sup_targets = _targets(alert.get("supervisor_targets", []))
+            if sup_targets:
+                summary_sup, desc_sup, sup_due_date = _build_rule1_todo_fields(
+                    alert, snapshot_date or "", role="supervisor"
+                )
+                for sup in sup_targets:
+                    sup_phone = sup.get("phone") or ""
+                    sup_oid = _resolve_target(sup)
+                    if not sup_oid:
+                        failed_resolution_vins.add(vin)
+                        continue
+                    # 同一人已作为门店联络人收到 Todo 时避免重复
+                    if sup_oid in desired_open_ids_by_vin[vin]:
+                        continue
+                    desired_open_ids_by_vin[vin].add(sup_oid)
+                    sup_guid, sup_action, sup_err = _upsert_for_recipient(
+                        vin=vin,
+                        alert=alert,
+                        open_id=sup_oid,
+                        role="supervisor",
+                        summary=summary_sup,
+                        description=desc_sup,
+                        due_date=sup_due_date,
+                    )
+                    sup_log = {
+                        "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
+                        "rule": 1,
+                        "action": "supervisor_todo",
+                        "vin": vin,
+                        "phone": sup_phone,
+                        "open_id": sup_oid,
+                        "level": alert.get("level", {}).get("label", ""),
+                        "status": "ok" if sup_guid else "skipped",
+                    }
+                    if sup_guid:
+                        sup_log["task_guid"] = sup_guid
+                    if sup_action:
+                        sup_log["todo_action"] = sup_action
+                    if sup_err:
+                        sup_log["todo_error"] = sup_err
+                    _log_followup(sup_log)
+
+    # 若仍在超期列表中的 VIN 更换了门店售后负责人或关闭了某类对象待办，自动关闭多余的历史 Todo
     if allow_todo and client is not None and complete_resolved and not permission_blocked:
         reassign_stats = {"completed": 0, "failed": 0, "permission_denied": 0, "skipped": 0}
         for vin in active_vins:
@@ -489,7 +605,8 @@ def dispatch_alerts(
             entry = history.get(vin)
             if not isinstance(entry, dict) or not isinstance(entry.get("task_guids"), dict):
                 continue
-            current_oids = resolved_open_ids_by_vin.get(vin, set())
+            current_oids = desired_open_ids_by_vin.get(vin, set())
+            task_roles = entry.get("task_roles") if isinstance(entry.get("task_roles"), dict) else {}
             stale_pairs = [
                 (str(oid).strip(), str(guid).strip())
                 for oid, guid in list(entry["task_guids"].items())
@@ -499,6 +616,13 @@ def dispatch_alerts(
                 if permission_blocked:
                     reassign_stats["permission_denied"] += 1
                     continue
+                old_role = str(task_roles.get(old_oid) or "store")
+                if old_role == "supervisor" and not create_supervisor_todo:
+                    close_reason = "todo_config_disabled"
+                elif old_role == "store" and not create_store_todo:
+                    close_reason = "todo_config_disabled"
+                else:
+                    close_reason = "recipient_changed"
                 prev_denied = reassign_stats["permission_denied"]
                 if _complete_single_todo(
                     client,
@@ -507,7 +631,7 @@ def dispatch_alerts(
                     task_guid=old_guid,
                     entry=entry,
                     stats=reassign_stats,
-                    reason="recipient_changed",
+                    reason=close_reason,
                 ):
                     history_dirty = True
                 elif reassign_stats["permission_denied"] > prev_denied:
@@ -541,6 +665,7 @@ def dispatch_alerts(
         "todo_failed": todo_failed,
         "todo_permission_denied": todo_permission_denied,
         "todo_skipped": todo_skipped,
+        "todo_config": todo_cfg,
     }
 
 
@@ -582,6 +707,7 @@ def dispatch_store_reports(
     dry_run: bool = False,
     test_mode: bool = False,
     todo_client=None,
+    todo_config: dict | None = None,
 ) -> dict:
     """发送 Rule 3 门店每日报表（card 摘要 + file Excel；默认仅 IM）。"""
     if dry_run:
@@ -590,7 +716,8 @@ def dispatch_store_reports(
     total_sent = 0
     total_failed = 0
     report_todo_client = None
-    if _report_todo_enabled() and not test_mode:
+    todo_cfg = _resolve_todo_config(todo_config)
+    if _report_todo_enabled() and not test_mode and _should_create_todo_for_role("store", todo_cfg):
         report_todo_client = todo_client if todo_client is not None else _create_todo_client(dry_run=False)
 
     for store_code, report in store_reports.items():
@@ -654,6 +781,7 @@ def dispatch_region_reports(
     dry_run: bool = False,
     test_mode: bool = False,
     todo_client=None,
+    todo_config: dict | None = None,
 ) -> dict:
     """发送 Rule 4 区域每日报表（card 摘要 + file Excel；默认仅 IM）。"""
     if dry_run:
@@ -662,7 +790,8 @@ def dispatch_region_reports(
     total_sent = 0
     total_failed = 0
     report_todo_client = None
-    if _report_todo_enabled() and not test_mode:
+    todo_cfg = _resolve_todo_config(todo_config)
+    if _report_todo_enabled() and not test_mode and _should_create_todo_for_role("supervisor", todo_cfg):
         report_todo_client = todo_client if todo_client is not None else _create_todo_client(dry_run=False)
 
     for region_name, report in region_reports.items():
@@ -725,6 +854,7 @@ def dispatch_national_report(
     dry_run: bool = False,
     test_mode: bool = False,
     todo_client=None,
+    todo_config: dict | None = None,
 ) -> dict:
     """发送 Rule 5 全国每日报表（card 摘要 + file Excel；默认仅 IM）。"""
     if dry_run:
@@ -734,7 +864,8 @@ def dispatch_national_report(
     total_sent = 0
     total_failed = 0
     report_todo_client = None
-    if _report_todo_enabled() and not test_mode:
+    todo_cfg = _resolve_todo_config(todo_config)
+    if _report_todo_enabled() and not test_mode and _should_create_todo_for_role("supervisor", todo_cfg):
         report_todo_client = todo_client if todo_client is not None else _create_todo_client(dry_run=False)
 
     card = build_national_summary_card(national_data)

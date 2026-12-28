@@ -17,14 +17,20 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from flask import (
-    Flask, abort, render_template, request, redirect, url_for,
+    Flask, abort, g, render_template, request, redirect, url_for,
     jsonify, send_from_directory, send_file,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from import_excel import import_excel
-from rule_engine import evaluate_rules, load_stores_config, load_rules_config
+from rule_engine import (
+    evaluate_rules,
+    load_stores_config,
+    load_rules_config,
+    load_todo_config,
+    save_todo_config,
+)
 from report_generator import (
     generate_national_report, generate_all_region_reports, generate_all_store_reports,
 )
@@ -80,6 +86,73 @@ app = Flask(
     template_folder=str(PLUGIN_ROOT / "templates"),
     static_folder=str(PLUGIN_ROOT / "static"),
 )
+
+
+def _internal_scheduler_disabled() -> bool:
+    """ACCIDENT_DISABLE_INTERNAL_SCHEDULER=1 时由外部 cron.py 统一调度，避免双发。"""
+    return (os.getenv("ACCIDENT_DISABLE_INTERNAL_SCHEDULER") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _init_auth(target_app: Flask, auth_overrides: dict | None = None):
+    """接入 mhero_auth SSO；当 MHERO_AUTH_ACCIDENT=on|audit 且无法导入时强制拒绝启动。"""
+    mode = (
+        os.environ.get("MHERO_AUTH_ACCIDENT")
+        or os.environ.get("MHERO_AUTH")
+        or "off"
+    ).strip().lower()
+    if mode not in ("on", "audit", "off"):
+        raise RuntimeError(f"MHERO_AUTH_ACCIDENT 模式非法：{mode!r}（仅支持 on|audit|off）")
+
+    overrides = {
+        "default_mode": "off",
+        "read_role": "user",
+        "write_role": "admin",
+        "user_get_paths": ["/*"],
+        "public_get_paths": ["/healthz", "/static/*", "/ds/*", "/favicon.ico"],
+        "userbar": True,
+    }
+    if auth_overrides:
+        overrides.update(auth_overrides)
+        if "mode" in auth_overrides:
+            mode = str(auth_overrides["mode"]).lower()
+
+    try:
+        from mhero_auth.flask_adapter import init_app as mhero_init_app
+    except ImportError:
+        if mode != "off":
+            raise RuntimeError(
+                f"MHERO_AUTH_ACCIDENT={mode} 但未能导入 mhero_auth，拒绝在未鉴权状态下启动"
+            )
+        return None
+
+    return mhero_init_app(target_app, "accident", **overrides)
+
+
+def _is_admin_request() -> bool:
+    """在启用 SSO 时仅 admin 可写；本地 mode=off 开发模式允许编辑。"""
+    sess = getattr(g, "mhero_session", None)
+    if sess is None:
+        auth = app.extensions.get("mhero_auth")
+        if auth is not None and auth.effective_mode() == "on":
+            return False
+        return True
+    return str(getattr(sess, "role", "") or "").strip().lower() == "admin"
+
+
+def _require_admin_guard(*, as_json: bool = False):
+    if _is_admin_request():
+        return None
+    if as_json:
+        return jsonify({"ok": False, "error": "forbidden", "message": "仅管理员可修改配置"}), 403
+    abort(403)
+
+
+_init_auth(app)
 
 # 共享断行过滤器（design-system/linebreak.py 由 sync.sh 同步到 static/ds/）
 sys.path.insert(0, str(PLUGIN_ROOT / "static"))
@@ -483,7 +556,8 @@ def _ensure_keepalive_process() -> bool:
         return True
 
     keepalive_script = PLUGIN_ROOT / "scripts" / "keepalive_browser.py"
-    python_bin = PLUGIN_ROOT / ".venv" / "bin" / "python"
+    venv_python = PLUGIN_ROOT / ".venv" / "bin" / "python"
+    python_bin = venv_python if venv_python.exists() else Path(sys.executable)
     log_path = get_keepalive_log_path(PLUGIN_ROOT)
     try:
         now_ts = int(time.time())
@@ -546,8 +620,8 @@ def _start_keepalive_watchdog() -> None:
 
 
 def _contacts_sync_loop() -> None:
-    """控制台常驻：每天 00:00（北京时间）自动同步飞书多维表格联系人。"""
-    from bitable_sync import sync_contacts_from_bitable
+    """控制台常驻：每天 00:00（北京时间）自动从「猛士联络人」同步联系人。"""
+    from bitable_sync import sync_contacts_from_contacts
 
     while not contacts_sync_state["stop"]:
         now = beijing_now()
@@ -555,10 +629,10 @@ def _contacts_sync_loop() -> None:
         today = now.strftime("%Y-%m-%d")
         if now_str == "00:00" and contacts_sync_state.get("fired_date") != today:
             print(f"\n{'=' * 50}")
-            print(f"[00:00] 同步飞书门店联系人 — {now.strftime('%Y-%m-%d %H:%M')}")
+            print(f"[00:00] 从「猛士联络人」同步门店联系人 — {now.strftime('%Y-%m-%d %H:%M')}")
             print(f"{'=' * 50}")
             try:
-                sync_contacts_from_bitable()
+                sync_contacts_from_contacts()
             except Exception as exc:
                 print(f"[ERROR] 00:00 联系人同步异常: {exc}")
             contacts_sync_state["fired_date"] = today
@@ -722,16 +796,7 @@ def mode_page():
             skip_crawl = request.form.get("skip_crawl") == "on"
             if scheduler_state["mode"] == "scheduled":
                 _stop_scheduler()
-            # 启动后台调度线程
-            t = threading.Thread(
-                target=_run_scheduler_loop,
-                kwargs={"skip_crawl": skip_crawl},
-                daemon=True,
-            )
-            scheduler_state["mode"] = "scheduled"
-            scheduler_state["skip_crawl"] = bool(skip_crawl)
-            scheduler_state["scheduler_thread"] = t
-            t.start()
+            _start_accident_scheduler(skip_crawl=skip_crawl)
             return redirect(url_for("dashboard"))
 
         elif action == "stop":
@@ -740,6 +805,7 @@ def mode_page():
             else:
                 scheduler_state["mode"] = "idle"
                 scheduler_state["skip_crawl"] = False
+            _set_accident_scheduler_enabled(False, skip_crawl=False)
             return redirect(url_for("dashboard"))
 
     return render_template(
@@ -747,6 +813,25 @@ def mode_page():
         mode=scheduler_state["mode"],
         skip_crawl=scheduler_state.get("skip_crawl", False),
     )
+
+
+@app.route("/healthz")
+def healthz():
+    """健康检查端点（公开可访问）。"""
+    stores_config = load_stores_config()
+    todo_config = load_todo_config()
+    sched_flag = _accident_scheduler_flag()
+    return jsonify({
+        "ok": True,
+        "service": "accident-vehicle-reminder",
+        "store_count": len(stores_config.get("stores", {})),
+        "region_count": len(stores_config.get("regions", {})),
+        "todo_config": todo_config,
+        "scheduler_enabled": bool(
+            sched_flag.get("enabled") or scheduler_state.get("mode") == "scheduled"
+        ),
+        "internal_scheduler_disabled": _internal_scheduler_disabled(),
+    })
 
 
 @app.route("/rules")
@@ -759,7 +844,46 @@ def rules_page():
         display_rule = dict(rule)
         display_rule["recipient_display"] = _format_rule_recipients(rule, stores_config)
         display_rules.append(display_rule)
-    return render_template("rules.html", rules=display_rules)
+    return render_template(
+        "rules.html",
+        rules=display_rules,
+        todo_config=load_todo_config(),
+        todo_saved=request.args.get("todo_saved") == "1",
+        can_edit=_is_admin_request(),
+    )
+
+
+@app.route("/rules/todo-settings", methods=["POST"])
+def rules_todo_settings():
+    """保存飞书待办创建对象配置（仅管理员）。"""
+    denied = _require_admin_guard(as_json=False)
+    if denied is not None:
+        return denied
+    save_todo_config({
+        "todo_for_supervisor": "todo_for_supervisor" in request.form,
+        "todo_for_store": "todo_for_store" in request.form,
+    })
+    return redirect(url_for("rules_page", todo_saved="1"), code=303)
+
+
+@app.route("/api/todo-settings", methods=["GET", "POST"])
+def api_todo_settings():
+    """查询或更新飞书待办创建对象配置（POST 仅管理员）。"""
+    if request.method == "GET":
+        return jsonify({"ok": True, **load_todo_config()})
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "invalid_json", "message": "需要 JSON 对象"}), 400
+    current = load_todo_config()
+    merged = {
+        "todo_for_supervisor": payload.get("todo_for_supervisor", current["todo_for_supervisor"]),
+        "todo_for_store": payload.get("todo_for_store", current["todo_for_store"]),
+    }
+    saved = save_todo_config(merged)
+    return jsonify({"ok": True, **saved})
 
 
 @app.route("/rules/edit/<int:rule_id>", methods=["GET", "POST"])
@@ -932,12 +1056,13 @@ def contacts_page():
 
 
 @app.route("/contacts/sync-bitable", methods=["POST"])
+@app.route("/contacts/sync", methods=["POST"])
 def contacts_sync_bitable():
-    """手动从飞书多维表格同步门店联系人。"""
-    from bitable_sync import sync_contacts_from_bitable
+    """手动从「猛士联络人」同步门店联系人。"""
+    from bitable_sync import sync_contacts_from_contacts
 
     try:
-        result = sync_contacts_from_bitable()
+        result = sync_contacts_from_contacts()
         msg = (
             f"同步成功：拉取 {result.get('record_count', 0)} 条，"
             f"写入门店 {result.get('store_count', 0)} 家"
@@ -1214,6 +1339,7 @@ ACCIDENT_SCHEDULER_FLAG = RUNTIME_DIR / "accident-scheduler-enabled.json"
 
 
 def _set_accident_scheduler_enabled(enabled: bool, skip_crawl: bool = False) -> None:
+    ACCIDENT_SCHEDULER_FLAG.parent.mkdir(parents=True, exist_ok=True)
     ACCIDENT_SCHEDULER_FLAG.write_text(
         json.dumps({"enabled": bool(enabled), "skip_crawl": bool(skip_crawl)}, ensure_ascii=False) + "\n",
         encoding="utf-8",
@@ -1238,11 +1364,14 @@ def _accident_scheduler_flag() -> dict:
 def _start_accident_scheduler(skip_crawl: bool = False) -> bool:
     if scheduler_state["mode"] == "scheduled":
         return False
-    t = threading.Thread(target=_run_scheduler_loop, kwargs={"skip_crawl": skip_crawl}, daemon=True)
     scheduler_state["mode"] = "scheduled"
-    scheduler_state["skip_crawl"] = skip_crawl
-    scheduler_state["scheduler_thread"] = t
-    t.start()
+    scheduler_state["skip_crawl"] = bool(skip_crawl)
+    if _internal_scheduler_disabled():
+        scheduler_state["next_fire"] = "由系统 cron 统一调度（00:00 / 10:00 / 17:00）"
+    else:
+        t = threading.Thread(target=_run_scheduler_loop, kwargs={"skip_crawl": skip_crawl}, daemon=True)
+        scheduler_state["scheduler_thread"] = t
+        t.start()
     _set_accident_scheduler_enabled(True, skip_crawl=skip_crawl)
     return True
 
@@ -1378,7 +1507,7 @@ def _run_scheduler_loop(skip_crawl=False):
     crawl_label = "跳过爬取，使用最新快照" if skip_crawl else "自动爬取"
     print("[定时等候模式] 调度器已启动（北京时间 UTC+8）")
     print(f"  爬取策略 — {crawl_label}")
-    print("  00:00 — 同步飞书门店联系人")
+    print("  00:00 — 从「猛士联络人」同步门店联系人")
     print(f"  10:00 — {crawl_label} + 超期告警 + 门店/区域报表")
     print(f"  17:00 — {crawl_label} + 门店/区域报表 + 全国报表")
     print("  通过 Web 控制台停止")
@@ -1474,10 +1603,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     _start_keepalive_watchdog()
-    _start_contacts_sync_watchdog()
     saved = _accident_scheduler_flag()
-    if saved.get("enabled"):
-        _start_accident_scheduler(skip_crawl=bool(saved.get("skip_crawl")))
-        print("Accident scheduler restored (10:00 / 17:00)")
+    if _internal_scheduler_disabled():
+        if saved.get("enabled"):
+            scheduler_state["mode"] = "scheduled"
+            scheduler_state["skip_crawl"] = bool(saved.get("skip_crawl"))
+            scheduler_state["next_fire"] = "由系统 cron 统一调度（00:00 / 10:00 / 17:00）"
+        print("Internal scheduler disabled (ACCIDENT_DISABLE_INTERNAL_SCHEDULER=1); cron owns scheduled runs")
+    else:
+        _start_contacts_sync_watchdog()
+        if saved.get("enabled"):
+            _start_accident_scheduler(skip_crawl=bool(saved.get("skip_crawl")))
+            print("Accident scheduler restored (10:00 / 17:00)")
     print(f"事故车提醒系统 Web 控制台启动: http://{args.host}:{args.port}")
     app.run(host=args.host, port=args.port, debug=False)

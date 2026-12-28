@@ -1,10 +1,10 @@
 """调度器 — 定时触发提醒任务。
 
-- 00:00 → 从飞书多维表格同步门店联系人
+- 00:00 → 从「猛士联络人」同步门店联系人
 - 10:00 → 爬取维修工单 → 导入 → 规则 1 告警 + 规则 3/4 门店/区域报表
 - 17:00 → 爬取维修工单 → 导入 → 规则 3/4 门店/区域报表 + 规则 5 全国报表
 
-也支持 --now 立即执行和 --test 测试模式（所有消息发给指定手机号）。
+也支持 --now 立即执行、--scheduled（遵循控制台启停开关）和 --test 测试模式（所有消息发给指定手机号）。
 """
 
 import argparse
@@ -36,25 +36,71 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PLUGIN_ROOT / "data" / "repair_orders"
 OUTPUT_DIR = PLUGIN_ROOT / "output"
 VENV_DIR = PLUGIN_ROOT / ".venv"
-PYTHON_BIN = VENV_DIR / "bin" / "python3"
+
+
+def _resolve_python_bin() -> Path:
+    """优先使用项目内 .venv；在 dfms 等独立 venv 环境下自动回退到当前 sys.executable。"""
+    for candidate in (VENV_DIR / "bin" / "python3", VENV_DIR / "bin" / "python"):
+        if candidate.exists():
+            return candidate
+    return Path(sys.executable)
+
+
+PYTHON_BIN = _resolve_python_bin()
 CRAWL_SCRIPT = Path(__file__).resolve().parent / "crawl_maintenance_orders.py"
 
 DEFAULT_TEST_PHONE = os.getenv("ADMIN_MOBILE", "").replace("+86-", "").replace("+86", "")
 
 
+def _scheduler_flag_path() -> Path:
+    from dfmc_browser_utils import get_runtime_dir
+
+    return get_runtime_dir(PLUGIN_ROOT) / "accident-scheduler-enabled.json"
+
+
+def load_scheduler_flag() -> dict:
+    """读取控制台持久化的定时开关（.runtime/accident-scheduler-enabled.json）。"""
+    path = _scheduler_flag_path()
+    if not path.exists():
+        return {"enabled": False, "skip_crawl": False}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {
+                "enabled": bool(data.get("enabled")),
+                "skip_crawl": bool(data.get("skip_crawl")),
+            }
+    except Exception:
+        pass
+    return {"enabled": False, "skip_crawl": False}
+
+
 def run_midnight_contacts_sync() -> dict:
-    """00:00：从飞书多维表格同步门店联系人。"""
-    from bitable_sync import sync_contacts_from_bitable
+    """00:00：从「猛士联络人」同步门店联系人。"""
+    from bitable_sync import sync_contacts_from_contacts
 
     print(f"\n{'=' * 50}")
-    print(f"[{beijing_strftime('%Y-%m-%d %H:%M')}] 开始同步飞书门店联系人")
+    print(f"[{beijing_strftime('%Y-%m-%d %H:%M')}] 开始从「猛士联络人」同步门店联系人")
     print(f"{'=' * 50}")
-    result = sync_contacts_from_bitable()
+    result = sync_contacts_from_contacts()
     print(
-        f"同步完成: 拉取 {result.get('record_count', 0)} 条，"
-        f"写入门店 {result.get('store_count', 0)} 家"
+        f"同步完成（来源={result.get('source', 'm-hero-contacts')}）: "
+        f"拉取 {result.get('record_count', 0)} 条，写入门店 {result.get('store_count', 0)} 家"
     )
     return result
+
+
+def _refresh_contacts_before_run() -> None:
+    """提醒执行前自动从「猛士联络人」刷新联系人；若瞬时失败且本地已有缓存则降级告警不阻断。"""
+    from bitable_sync import LIST_XLSX_PATH, sync_contacts_from_contacts
+
+    try:
+        sync_contacts_from_contacts()
+    except Exception as exc:  # noqa: BLE001
+        if LIST_XLSX_PATH.exists():
+            print(f"[WARN] 从「猛士联络人」刷新联系人失败（继续使用本地缓存 list.xlsx）: {exc}")
+        else:
+            print(f"[WARN] 从「猛士联络人」刷新联系人失败（无本地缓存）: {exc}")
 
 
 def _override_recipients(results: dict, test_phone: str) -> dict:
@@ -102,9 +148,10 @@ def _crawl_and_import() -> dict | None:
         return _find_latest_snapshot()
 
     # 运行爬取
+    python_bin = PYTHON_BIN if PYTHON_BIN.exists() else _resolve_python_bin()
     print("开始爬取维修工单...")
     result = subprocess.run(
-        [str(PYTHON_BIN), str(CRAWL_SCRIPT),
+        [str(python_bin), str(CRAWL_SCRIPT),
          "--state-file", str(state_file),
          "--output-dir", str(OUTPUT_DIR)],
         capture_output=True, text=True, timeout=600,
@@ -156,6 +203,7 @@ def run_morning_alerts(xlsx_path: str | None = None, skip_crawl: bool = False, t
             return
 
     test_mode = test_phone is not None
+    _refresh_contacts_before_run()
     stores_config = load_stores_config()
     results = evaluate_rules(data, stores_config, persist_history=not test_mode)
 
@@ -228,6 +276,7 @@ def run_evening_reports(xlsx_path: str | None = None, skip_crawl: bool = False, 
             return
 
     test_mode = test_phone is not None
+    _refresh_contacts_before_run()
     stores_config = load_stores_config()
     # 17:00 仅发 Rule 3/4/5 汇总报表，不触发 Rule 1 告警也不改写告警历史
     results = evaluate_rules(data, stores_config, persist_history=False)
@@ -294,12 +343,26 @@ if __name__ == "__main__":
     parser.add_argument("--test-phone", type=str, default=DEFAULT_TEST_PHONE, help=f"测试手机号（默认{DEFAULT_TEST_PHONE}）")
     parser.add_argument("--morning", action="store_true", help="仅执行 10:00 任务（规则1告警 + 规则3/4报表）")
     parser.add_argument("--evening", action="store_true", help="仅执行 17:00 报表（规则 3+4+5）")
+    parser.add_argument("--sync-contacts", action="store_true", help="仅从「猛士联络人」同步门店联系人")
+    parser.add_argument("--scheduled", action="store_true", help="定时触发模式：遵循 .runtime/accident-scheduler-enabled.json 开关")
     parser.add_argument("--import-xlsx", type=str, help="导入指定的 DMS Excel 文件后执行")
     parser.add_argument("--skip-crawl", action="store_true", help="跳过自动爬取，使用最新数据快照")
     args = parser.parse_args()
 
     xlsx = args.import_xlsx if args.import_xlsx else None
     skip_crawl = args.skip_crawl
+
+    if args.sync_contacts:
+        run_midnight_contacts_sync()
+        raise SystemExit(0)
+
+    if args.scheduled:
+        flag = load_scheduler_flag()
+        if not flag.get("enabled"):
+            print("[scheduled] 事故车定时任务未在控制台启用（accident-scheduler-enabled.json=false），跳过本次执行")
+            raise SystemExit(0)
+        if not skip_crawl and flag.get("skip_crawl"):
+            skip_crawl = True
 
     if args.test:
         run_test_mode(xlsx, skip_crawl=skip_crawl, test_phone=args.test_phone)
@@ -312,7 +375,7 @@ if __name__ == "__main__":
     else:
         # 默认：持续运行定时任务（00:00 同步联系人 / 10:00/17:00 自动爬取+告警+报表）
         print("事故车提醒调度器已启动")
-        print("  00:00 — 同步飞书门店联系人")
+        print("  00:00 — 从「猛士联络人」同步门店联系人")
         print("  10:00 — 自动爬取 + 超期告警 + 门店/区域报表")
         print("  17:00 — 自动爬取 + 门店/区域报表 + 全国报表")
         print("  按 Ctrl+C 退出")

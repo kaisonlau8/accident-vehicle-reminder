@@ -1,7 +1,8 @@
-"""从「猛士联络人」同步门店/督导联系人到 list.xlsx（兼容旧多维表格）。"""
+"""从「猛士联络人」同步门店/督导联系人到 list.xlsx（默认禁止静默回退旧多维表格）。"""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -394,20 +395,29 @@ def contacts_stores_to_rows(stores: list[dict[str, Any]]) -> tuple[list[list[Any
     return rows, warnings
 
 
-def sync_contacts_from_bitable(*, backup: bool = True) -> dict:
-    """从「猛士联络人」同步联系人到 list.xlsx（未配置时兼容旧多维表格）。"""
-    url, _, export_file = _contacts_config()
-    if url or export_file:
+def sync_contacts_from_bitable(*, backup: bool = True, legacy_bitable: bool = False) -> dict:
+    """从「猛士联络人」同步联系人到 list.xlsx。
+
+    默认强制以「猛士联络人」（MHERO_CONTACTS_URL -> MHERO_CONTACTS_EXPORT_PATH）作为唯一主数据源，
+    不再静默回退到旧飞书多维表格；仅在显式传入 legacy_bitable=True（CLI --legacy-bitable）时才使用旧表。
+    """
+    if legacy_bitable:
+        records = fetch_bitable_records()
+        rows, missing_managers = records_to_rows(records)
+        record_count = len(records)
+        source = "bitable"
+    else:
+        url, _, export_file = _contacts_config()
+        if not (url or export_file):
+            raise RuntimeError(
+                "未配置猛士联络人来源（MHERO_CONTACTS_URL 或 MHERO_CONTACTS_EXPORT_PATH），"
+                "已禁止静默回退旧多维表格；如需临时使用旧表请显式传入 --legacy-bitable"
+            )
         payload = _fetch_contacts_payload()
         raw_stores = payload.get("stores") or []
         rows, missing_managers = contacts_stores_to_rows(raw_stores)
         record_count = len(raw_stores)
         source = "m-hero-contacts"
-    else:
-        records = fetch_bitable_records()
-        rows, missing_managers = records_to_rows(records)
-        record_count = len(records)
-        source = "bitable"
     if not rows:
         raise RuntimeError("猛士联络人未返回有效门店记录（店代码为空）")
 
@@ -435,5 +445,19 @@ def sync_contacts_from_bitable(*, backup: bool = True) -> dict:
 sync_contacts_from_contacts = sync_contacts_from_bitable
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="从「猛士联络人」同步事故车提醒门店/督导联系人")
+    parser.add_argument(
+        "--legacy-bitable",
+        action="store_true",
+        help="显式使用旧飞书多维表格（默认禁止静默回退）",
+    )
+    parser.add_argument("--no-backup", action="store_true", help="写入 list.xlsx 前不备份旧文件")
+    args = parser.parse_args(argv)
+    res = sync_contacts_from_contacts(backup=not args.no_backup, legacy_bitable=args.legacy_bitable)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
 if __name__ == "__main__":
-    print(json.dumps(sync_contacts_from_bitable(), ensure_ascii=False, indent=2))
+    raise SystemExit(main())

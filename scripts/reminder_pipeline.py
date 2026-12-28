@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from import_excel import import_excel
-from rule_engine import evaluate_rules, load_stores_config
+from rule_engine import evaluate_rules, load_stores_config, load_todo_config
 from report_generator import generate_national_report
 from message_dispatcher import (
     dispatch_alerts,
@@ -105,6 +105,7 @@ def run_pipeline(
 
     # ── Step 4: 消息发送 ─────────────────────────────────────
     print("\n[4/4] 消息发送...")
+    todo_config = load_todo_config()
     dispatch_stats = {
         "total_sent": 0,
         "total_failed": 0,
@@ -113,6 +114,7 @@ def run_pipeline(
         "todo_completed": 0,
         "todo_failed": 0,
         "todo_permission_denied": 0,
+        "todo_config": todo_config,
     }
 
     if rules_filter is None or 1 in rules_filter or 2 in rules_filter:
@@ -122,6 +124,7 @@ def run_pipeline(
             alerts,
             dry_run=dry_run,
             snapshot_date=results.get("snapshot_date"),
+            todo_config=todo_config,
         )
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
@@ -129,17 +132,17 @@ def run_pipeline(
             dispatch_stats[k] += r.get(k, 0)
 
     if rules_filter is None or 3 in rules_filter:
-        r = dispatch_store_reports(results["store_reports"], dry_run=dry_run)
+        r = dispatch_store_reports(results["store_reports"], dry_run=dry_run, todo_config=todo_config)
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
 
     if rules_filter is None or 4 in rules_filter:
-        r = dispatch_region_reports(results["region_reports"], dry_run=dry_run)
+        r = dispatch_region_reports(results["region_reports"], dry_run=dry_run, todo_config=todo_config)
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
 
     if rules_filter is None or 5 in rules_filter:
-        r = dispatch_national_report(national, excel_path, dry_run=dry_run)
+        r = dispatch_national_report(national, excel_path, dry_run=dry_run, todo_config=todo_config)
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
 

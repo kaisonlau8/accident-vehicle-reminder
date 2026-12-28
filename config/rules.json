@@ -1,4 +1,8 @@
 {
+  "todo_config": {
+    "todo_for_supervisor": false,
+    "todo_for_store": true
+  },
   "rules": [
     {
       "id": 1,

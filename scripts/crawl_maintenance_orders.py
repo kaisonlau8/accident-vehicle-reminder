@@ -438,7 +438,8 @@ def main() -> int:
 
     keepalive_proc: Optional[subprocess.Popen[Any]] = None
     if args.keepalive:
-        python_bin = str(plugin_root / ".venv" / "bin" / "python")
+        venv_python = plugin_root / ".venv" / "bin" / "python"
+        python_bin = str(venv_python if venv_python.exists() else Path(sys.executable))
         keepalive_script = str((plugin_root / "scripts" / "keepalive_browser.py").resolve())
         keepalive_proc = subprocess.Popen(
             [python_bin, keepalive_script, "--state-file", str(state_file)],

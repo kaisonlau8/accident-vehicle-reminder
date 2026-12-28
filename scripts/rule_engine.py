@@ -16,10 +16,97 @@ from pathlib import Path
 
 import openpyxl
 
+try:
+    from mhero_auth.feishu_todo import normalize_todo_config as _shared_normalize_todo_config
+except ImportError:  # pragma: no cover
+    _shared_normalize_todo_config = None  # type: ignore[assignment]
+
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 FOLLOWUP_DIR = Path(__file__).resolve().parent.parent / "data" / "followup"
 ALERT_HISTORY_PATH = FOLLOWUP_DIR / "alert_history.json"
 LIST_XLSX_PATH = Path(__file__).resolve().parent.parent / "list.xlsx"
+
+# 事故车提醒默认：不为督导创建 Todo，仅为对应门店联络人创建 Todo
+DEFAULT_TODO_CONFIG = {
+    "todo_for_supervisor": False,
+    "todo_for_store": True,
+}
+
+
+def _parse_bool_flag(value, default: bool) -> bool:
+    if value is None:
+        return bool(default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    raw = str(value).strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off", ""):
+        return False
+    return bool(default)
+
+
+def normalize_todo_config(raw=None) -> dict[str, bool]:
+    """标准化事故车提醒的飞书待办创建对象配置（默认 supervisor=False, store=True）。"""
+    if _shared_normalize_todo_config is not None:
+        return _shared_normalize_todo_config(
+            raw,
+            default_supervisor=DEFAULT_TODO_CONFIG["todo_for_supervisor"],
+            default_store=DEFAULT_TODO_CONFIG["todo_for_store"],
+        )
+    src = raw if isinstance(raw, dict) else {}
+    return {
+        "todo_for_supervisor": _parse_bool_flag(
+            src.get("todo_for_supervisor"),
+            DEFAULT_TODO_CONFIG["todo_for_supervisor"],
+        ),
+        "todo_for_store": _parse_bool_flag(
+            src.get("todo_for_store"),
+            DEFAULT_TODO_CONFIG["todo_for_store"],
+        ),
+    }
+
+
+def load_todo_config(rules_path: Path | None = None) -> dict[str, bool]:
+    """从 config/rules.json 读取 todo_config（缺失时返回默认：督导关、门店开）。"""
+    path = Path(rules_path) if rules_path is not None else (CONFIG_DIR / "rules.json")
+    if not path.exists():
+        return normalize_todo_config(None)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return normalize_todo_config(data.get("todo_config") if isinstance(data, dict) else None)
+    except (OSError, ValueError):
+        return normalize_todo_config(None)
+
+
+def save_todo_config(todo_config: dict | None, rules_path: Path | None = None) -> dict[str, bool]:
+    """原子更新 config/rules.json 中的 todo_config，保留全部规则配置。"""
+    path = Path(rules_path) if rules_path is not None else (CONFIG_DIR / "rules.json")
+    all_data: dict = {"rules": []}
+    if path.exists():
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            all_data = loaded
+
+    normalized = normalize_todo_config(todo_config)
+    all_data["todo_config"] = normalized
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".rules-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(all_data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    return normalized
 
 
 def _load_alert_history() -> dict:
@@ -273,6 +360,21 @@ def _find_region_info(region_name: str, store_config: dict) -> dict:
     return region_info if isinstance(region_info, dict) else {}
 
 
+def _store_supervisor_targets(store_config: dict, store_code: str, region_name: str = "") -> list[dict]:
+    """获取门店所属区域督导（优先取门店行上的督导，其次按区域名回退）。"""
+    store_info = store_config.get("stores", {}).get(store_code, {})
+    candidates = []
+    store_sup = _as_target(store_info.get("supervisor"))
+    if store_sup:
+        candidates.append(store_sup)
+    else:
+        region_info = _find_region_info(region_name or store_info.get("region", ""), store_config)
+        reg_sup = _as_target(region_info.get("supervisor"))
+        if reg_sup:
+            candidates.append(reg_sup)
+    return _dedupe_targets(candidates)
+
+
 def _get_region_recipient_phones(region_name: str, store_config: dict) -> list[dict]:
     """区域报表：该区域督导 + 本系统全国收件人。"""
     region_info = _find_region_info(region_name, store_config)
@@ -401,6 +503,7 @@ def evaluate_rules(
             store_code = rec.get("store_code", "")
             phones = _store_manager_targets(stores_config, store_code)
             directory_region = _directory_region(rec, stores_config)
+            supervisor_targets = _store_supervisor_targets(stores_config, store_code, directory_region)
 
             # 告警历史追踪（保留已有 task_guids / completed_task_guids 等字段）
             hist_entry = alert_history.get(vin)
@@ -430,6 +533,7 @@ def evaluate_rules(
                 "entry_date": rec.get("entry_date", ""),
                 "current_stage": rec.get("current_stage", ""),
                 "recipient_phones": phones,
+                "supervisor_targets": supervisor_targets,
                 "msg_type": alert_rule["msg_type"],
                 "message": msg,
                 "alert_count": alert_count,

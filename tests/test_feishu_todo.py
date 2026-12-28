@@ -4,16 +4,36 @@ from __future__ import annotations
 
 import io
 import json
+import sys
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 import pytest
 
+# 离线单测 venv 未安装 playwright 时提供轻量类型占位，避免导入 web_console -> dfmc_browser_utils 报错
+if "playwright" not in sys.modules:
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError:
+        _pw = types.ModuleType("playwright")
+        _pw_sync = types.ModuleType("playwright.sync_api")
+        _pw_sync.Browser = object
+        _pw_sync.Error = RuntimeError
+        _pw_sync.Playwright = object
+        _pw_sync.Page = object
+        _pw_sync.sync_playwright = lambda: None
+        _pw.sync_api = _pw_sync
+        sys.modules["playwright"] = _pw
+        sys.modules["playwright.sync_api"] = _pw_sync
+
+import bitable_sync
 import message_dispatcher
 import reminder_pipeline
 import rule_engine
 import scheduler
+import web_console
 from mhero_auth.feishu_todo import (
     FeishuTodoClient,
     clear_permission_warning_cache,
@@ -132,6 +152,19 @@ def env_setup(tmp_path: Path, monkeypatch):
 
     followup_dir = tmp_path / "followup"
     history_path = followup_dir / "alert_history.json"
+    config_dir = tmp_path / "config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "rules.json").write_text(
+        json.dumps(
+            {
+                "todo_config": {"todo_for_supervisor": False, "todo_for_store": True},
+                "rules": FAKE_RULES,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(rule_engine, "CONFIG_DIR", config_dir)
     monkeypatch.setattr(rule_engine, "FOLLOWUP_DIR", followup_dir)
     monkeypatch.setattr(rule_engine, "ALERT_HISTORY_PATH", history_path)
     monkeypatch.setattr(rule_engine, "load_rules_config", lambda: FAKE_RULES)
@@ -140,6 +173,7 @@ def env_setup(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(message_dispatcher, "FOLLOWUP_DIR", followup_dir)
     monkeypatch.setattr(message_dispatcher, "ALERT_HISTORY_PATH", history_path)
     monkeypatch.setattr(message_dispatcher.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(scheduler, "_refresh_contacts_before_run", lambda: None)
 
     monkeypatch.setenv("APP_ID", "cli_test_app_1234")
     monkeypatch.setenv("APP_SECRET", "test_secret_5678")
@@ -168,6 +202,7 @@ def env_setup(tmp_path: Path, monkeypatch):
 
     return {
         "tmp_path": tmp_path,
+        "config_dir": config_dir,
         "followup_dir": followup_dir,
         "history_path": history_path,
         "im_cards": im_cards,
@@ -491,7 +526,7 @@ def test_test_mode_isolation_preserves_prod_history_and_skips_todos(env_setup, m
 
 
 def test_rules_3_4_5_im_only_by_default_and_opt_in_via_env(env_setup, monkeypatch):
-    """Rules 3/4/5 默认仅发 IM（不建 Todo），配置 ACCIDENT_REPORT_TODO_ENABLED=1 后才创建日报 Todo。"""
+    """Rules 3/4/5 默认仅发 IM（不建 Todo）；即使开启 ACCIDENT_REPORT_TODO_ENABLED=1 也严格遵循 todo_config。"""
     server = _FakeFeishuTaskServer()
     monkeypatch.setattr(urllib.request, "urlopen", server.urlopen)
 
@@ -505,18 +540,26 @@ def test_rules_3_4_5_im_only_by_default_and_opt_in_via_env(env_setup, monkeypatc
     assert server.task_api_calls() == []
     assert len(env_setup["im_cards"]) >= 3
 
-    # 开启 ACCIDENT_REPORT_TODO_ENABLED=1（非 test_mode）
+    # 开启 ACCIDENT_REPORT_TODO_ENABLED=1 + 默认配置(督导关、门店开)：仅 Rule 3 门店建 Todo，Rule 4/5 督导不建 Todo
     monkeypatch.setenv("ACCIDENT_REPORT_TODO_ENABLED", "1")
     message_dispatcher.dispatch_store_reports(res["store_reports"])
     message_dispatcher.dispatch_region_reports(res["region_reports"])
     message_dispatcher.dispatch_national_report(res["national_report"], "")
-    assert len(server.task_api_calls()) >= 3
+    assert len(server.task_api_calls()) == 1
+    assert server.task_api_calls()[0]["body"]["members"] == [{"id": "ou_mgr_1", "type": "user", "role": "assignee"}]
 
-    # test_mode=True 下即使开了 env 也不建 Todo
+    # 显式开启 todo_for_supervisor=True 后，Rule 4/5 才为督导建日报 Todo
+    calls_before_sup = len(server.task_api_calls())
+    both_on = {"todo_for_supervisor": True, "todo_for_store": True}
+    message_dispatcher.dispatch_region_reports(res["region_reports"], todo_config=both_on)
+    message_dispatcher.dispatch_national_report(res["national_report"], "", todo_config=both_on)
+    assert len(server.task_api_calls()) > calls_before_sup
+
+    # test_mode=True 下即使开了 env 与 both_on 也不建 Todo
     calls_before_test = len(server.task_api_calls())
-    message_dispatcher.dispatch_store_reports(res["store_reports"], skip_filter=True, test_mode=True)
-    message_dispatcher.dispatch_region_reports(res["region_reports"], skip_filter=True, test_mode=True)
-    message_dispatcher.dispatch_national_report(res["national_report"], "", test_mode=True)
+    message_dispatcher.dispatch_store_reports(res["store_reports"], skip_filter=True, test_mode=True, todo_config=both_on)
+    message_dispatcher.dispatch_region_reports(res["region_reports"], skip_filter=True, test_mode=True, todo_config=both_on)
+    message_dispatcher.dispatch_national_report(res["national_report"], "", test_mode=True, todo_config=both_on)
     assert len(server.task_api_calls()) == calls_before_test
 
 
@@ -557,3 +600,229 @@ def test_scheduler_morning_empty_alerts_still_autocompletes_resolved_vins(env_se
     hist = json.loads(env_setup["history_path"].read_text(encoding="utf-8"))
     assert hist["LDP917000DONE0001"]["task_guids"] == {}
     assert hist["LDP917000DONE0001"]["completed_task_guids"]["ou_mgr_1"]["task_guid"] == "task-guid-prev"
+
+
+def test_contacts_cutover_rejects_silent_legacy_bitable_fallback(tmp_path, monkeypatch):
+    """未配置猛士联络人时禁止静默回退旧多维表格；显式 legacy_bitable=True 才允许调用旧表。"""
+    monkeypatch.delenv("MHERO_CONTACTS_URL", raising=False)
+    monkeypatch.delenv("MHERO_CONTACTS_EXPORT_PATH", raising=False)
+    monkeypatch.setattr(bitable_sync, "LIST_XLSX_PATH", tmp_path / "list.xlsx")
+    monkeypatch.setattr(bitable_sync, "SYNC_STATE_PATH", tmp_path / "sync-state.json")
+
+    called = {"legacy": 0}
+
+    def _fake_legacy():
+        called["legacy"] += 1
+        return [{
+            "序号": 1,
+            "店代码": "D001",
+            "店名称": "旧表测试店",
+            "区域": "华中区",
+            "督导": {"name": "督导甲", "id": "ou_sup_legacy"},
+            "督导手机号": "13800000000",
+            "门店售后业务负责人 1": {"name": "经理甲", "id": "ou_m1"},
+            "售后业务负责人手机号 1": "13800000001",
+        }]
+
+    monkeypatch.setattr(bitable_sync, "fetch_bitable_records", _fake_legacy)
+
+    with pytest.raises(RuntimeError, match="猛士联络人"):
+        bitable_sync.sync_contacts_from_bitable(backup=False)
+    assert called["legacy"] == 0
+
+    # 显式传入 legacy_bitable=True 才回退旧多维表格
+    res = bitable_sync.sync_contacts_from_bitable(backup=False, legacy_bitable=True)
+    assert res["source"] == "bitable"
+    assert res["store_count"] == 1
+    assert called["legacy"] == 1
+
+
+def test_scheduler_python_bin_falls_back_to_sys_executable(tmp_path, monkeypatch):
+    """在 dfms 等无 .venv 目录下，_resolve_python_bin() 自动回退到 sys.executable。"""
+    monkeypatch.setattr(scheduler, "VENV_DIR", tmp_path / "nonexistent-venv")
+    assert scheduler._resolve_python_bin() == Path(sys.executable)
+
+
+def test_rule1_todo_config_default_store_only_and_toggle_reconciliation(env_setup, monkeypatch):
+    """验证默认仅门店建 Todo（0 督导 Todo），以及动态开关两个选项时的创建与自动闭环。"""
+    server = _FakeFeishuTaskServer()
+    monkeypatch.setattr(urllib.request, "urlopen", server.urlopen)
+
+    # rules.json 缺失 todo_config 时也必须默认 supervisor=False, store=True
+    (env_setup["config_dir"] / "rules.json").write_text(
+        json.dumps({"rules": FAKE_RULES}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    assert rule_engine.load_todo_config() == {"todo_for_supervisor": False, "todo_for_store": True}
+
+    cfg = _stores_config()
+    vin = "LDP917000CFG00001"
+    res1 = rule_engine.evaluate_rules(_repair_orders("2026-12-28", [_record(vin, 8)]), cfg)
+    assert res1["alerts"][0]["supervisor_targets"][0]["open_id"] == "ou_sup_1"
+
+    # 1) 默认配置：只为 2 名门店经理建 Todo，不为督导 ou_sup_1 建 Todo
+    d1 = message_dispatcher.dispatch_alerts(res1["alerts"])
+    assert d1["total_sent"] == 2
+    assert d1["todo_created"] == 2
+    assert d1["todo_config"] == {"todo_for_supervisor": False, "todo_for_store": True}
+    hist1 = json.loads(env_setup["history_path"].read_text(encoding="utf-8"))
+    assert set(hist1[vin]["task_guids"].keys()) == {"ou_mgr_1", "ou_mgr_2"}
+    assert "ou_sup_1" not in hist1[vin]["task_guids"]
+
+    # 2) 开启 todo_for_supervisor=True：新增督导 Todo，原门店 Todo 原地更新
+    rule_engine.save_todo_config({"todo_for_supervisor": True, "todo_for_store": True})
+    res2 = rule_engine.evaluate_rules(_repair_orders("2026-12-29", [_record(vin, 9)]), cfg)
+    d2 = message_dispatcher.dispatch_alerts(res2["alerts"])
+    assert d2["todo_updated"] == 2
+    assert d2["todo_created"] == 1
+    assert d2["todo_completed"] == 0
+    hist2 = json.loads(env_setup["history_path"].read_text(encoding="utf-8"))
+    assert set(hist2[vin]["task_guids"].keys()) == {"ou_mgr_1", "ou_mgr_2", "ou_sup_1"}
+    sup_guid = hist2[vin]["task_guids"]["ou_sup_1"]
+    assert "督导跟进" in server.tasks[sup_guid]["summary"]
+
+    # 3) 关闭 todo_for_supervisor=False：自动完成督导 Todo，保留门店 Todo
+    rule_engine.save_todo_config({"todo_for_supervisor": False, "todo_for_store": True})
+    res3 = rule_engine.evaluate_rules(_repair_orders("2026-12-30", [_record(vin, 10)]), cfg)
+    d3 = message_dispatcher.dispatch_alerts(res3["alerts"])
+    assert d3["todo_updated"] == 2
+    assert d3["todo_completed"] == 1
+    hist3 = json.loads(env_setup["history_path"].read_text(encoding="utf-8"))
+    assert set(hist3[vin]["task_guids"].keys()) == {"ou_mgr_1", "ou_mgr_2"}
+    assert hist3[vin]["completed_task_guids"]["ou_sup_1"]["task_guid"] == sup_guid
+    assert hist3[vin]["completed_task_guids"]["ou_sup_1"]["reason"] == "todo_config_disabled"
+
+    # 4) 再关闭 todo_for_store=False：IM 卡片照常发完，2 条门店 Todo 自动完成
+    im_before = len(env_setup["im_cards"])
+    rule_engine.save_todo_config({"todo_for_supervisor": False, "todo_for_store": False})
+    res4 = rule_engine.evaluate_rules(_repair_orders("2026-12-31", [_record(vin, 11)]), cfg)
+    d4 = message_dispatcher.dispatch_alerts(res4["alerts"])
+    assert d4["total_sent"] == 2
+    assert len(env_setup["im_cards"]) == im_before + 2
+    assert d4["todo_created"] == 0
+    assert d4["todo_updated"] == 0
+    assert d4["todo_completed"] == 2
+    hist4 = json.loads(env_setup["history_path"].read_text(encoding="utf-8"))
+    assert hist4[vin]["task_guids"] == {}
+
+
+def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_setup, monkeypatch):
+    """验证 /healthz、/rules 与 /api/todo-settings 读写持久化、单调度开关与真实 mhero_auth RBAC。"""
+    monkeypatch.setattr(web_console, "CONFIG_DIR", env_setup["config_dir"])
+    monkeypatch.setattr(web_console, "ACCIDENT_SCHEDULER_FLAG", env_setup["tmp_path"] / "sched.json")
+    monkeypatch.setattr(web_console, "load_stores_config", lambda: _stores_config())
+
+    # 1) ACCIDENT_DISABLE_INTERNAL_SCHEDULER=1 时写 flag 但不启动后台线程
+    monkeypatch.setenv("ACCIDENT_DISABLE_INTERNAL_SCHEDULER", "1")
+    web_console.scheduler_state["mode"] = "idle"
+    web_console.scheduler_state["scheduler_thread"] = None
+    assert web_console._start_accident_scheduler(skip_crawl=True) is True
+    assert web_console.scheduler_state["mode"] == "scheduled"
+    assert web_console.scheduler_state["scheduler_thread"] is None
+    assert web_console._accident_scheduler_flag() == {"enabled": True, "skip_crawl": True}
+
+    # 2) 使用真实 mhero_auth (mode=on) 与 service_tokens 验证 user(只读 403) / admin(可写) / 匿名(/healthz 200)
+    user_tok = "tok_accident_readonly_user_123456"
+    admin_tok = "tok_accident_admin_writer_987654"
+    monkeypatch.setenv("MHERO_AUTH_ACCIDENT", "on")
+    monkeypatch.setenv("MHERO_AUTH_ISSUER", "https://sso.example.test")
+    monkeypatch.setenv("MHERO_AUTH_CLIENT_ID", "cid-test")
+    monkeypatch.setenv("MHERO_AUTH_CLIENT_SECRET", "csec-test")
+    monkeypatch.setenv("MHERO_AUTH_ACCIDENT_BASE_URL", "https://sso-after-sales.m-hero.com/accident")
+    monkeypatch.setenv("MHERO_AUTH_ACCIDENT_SESSION_SECRET", "session-secret-0123456789abcdef0123456789")
+    monkeypatch.setenv(
+        "MHERO_AUTH_ACCIDENT_SERVICE_TOKENS",
+        f"ro-user:user:{user_tok},adm-user:admin:{admin_tok}",
+    )
+
+    from mhero_auth.core import AuthConfig, Authenticator
+
+    old_auth = web_console.app.extensions.get("mhero_auth")
+    live_auth = Authenticator(
+        AuthConfig.from_env(
+            "accident",
+            default_mode="off",
+            read_role="user",
+            write_role="admin",
+            user_get_paths=["/*"],
+            public_get_paths=["/healthz", "/static/*", "/ds/*", "/favicon.ico"],
+        )
+    )
+    # 替换 app 的 auth 实例（测试结束自动恢复）
+    monkeypatch.setitem(web_console.app.extensions, "mhero_auth", live_auth)
+    # _mhero_auth_gate 闭包捕获了初始 auth；构建独立 Flask 测试壳或复用真实 init_app
+    from flask import Flask
+
+    test_app = Flask(
+        __name__,
+        template_folder=web_console.app.template_folder,
+        static_folder=web_console.app.static_folder,
+    )
+    test_app.jinja_env.filters.update(web_console.app.jinja_env.filters)
+    test_app.jinja_env.globals.update(web_console.app.jinja_env.globals)
+    test_app.context_processor(web_console._inject_global_template_vars)
+    monkeypatch.setattr(web_console, "app", test_app)
+    web_console._init_auth(test_app)
+    test_app.add_url_rule("/healthz", "healthz", web_console.healthz)
+    test_app.add_url_rule("/rules", "rules_page", web_console.rules_page)
+    test_app.add_url_rule("/rules/todo-settings", "rules_todo_settings", web_console.rules_todo_settings, methods=["POST"])
+    test_app.add_url_rule("/api/todo-settings", "api_todo_settings", web_console.api_todo_settings, methods=["GET", "POST"])
+
+    with test_app.test_client() as client:
+        # 未登录：/healthz 公开 200；/api/todo-settings 401；/rules 302
+        r_hz = client.get("/healthz")
+        assert r_hz.status_code == 200
+        hz = r_hz.get_json()
+        assert hz["ok"] is True
+        assert hz["service"] == "accident-vehicle-reminder"
+        assert hz["store_count"] == 1
+        assert hz["todo_config"] == {"todo_for_supervisor": False, "todo_for_store": True}
+        assert hz["scheduler_enabled"] is True
+        assert hz["internal_scheduler_disabled"] is True
+
+        assert client.get("/api/todo-settings").status_code == 401
+        assert client.get("/rules").status_code == 302
+
+        # user 角色：可读 /rules 和 /api/todo-settings，写操作 403
+        u_hdr = {"Authorization": f"Bearer {user_tok}"}
+        r_u_get = client.get("/api/todo-settings", headers=u_hdr)
+        assert r_u_get.status_code == 200
+        assert r_u_get.get_json() == {"ok": True, "todo_for_supervisor": False, "todo_for_store": True}
+
+        r_u_rules = client.get("/rules", headers=u_hdr)
+        assert r_u_rules.status_code == 200
+        html_u = r_u_rules.get_data(as_text=True)
+        assert 'action="/rules/todo-settings"' in html_u
+        assert "仅管理员可修改飞书待办创建配置" in html_u
+
+        assert client.post("/api/todo-settings", json={"todo_for_supervisor": True}, headers=u_hdr).status_code == 403
+        assert client.post("/rules/todo-settings", data={"todo_for_supervisor": "1"}, headers=u_hdr).status_code == 403
+
+        # admin 角色：可写 /api/todo-settings 和 /rules/todo-settings，且保留原有 rules
+        a_hdr = {"Authorization": f"Bearer {admin_tok}"}
+        r_a_api = client.post(
+            "/api/todo-settings",
+            json={"todo_for_supervisor": True, "todo_for_store": False},
+            headers=a_hdr,
+        )
+        assert r_a_api.status_code == 200
+        assert r_a_api.get_json() == {"ok": True, "todo_for_supervisor": True, "todo_for_store": False}
+        assert rule_engine.load_todo_config() == {"todo_for_supervisor": True, "todo_for_store": False}
+
+        # 表单提交（恢复为督导关、门店开）
+        r_a_form = client.post(
+            "/rules/todo-settings",
+            data={"todo_for_store": "1"},
+            headers=a_hdr,
+        )
+        assert r_a_form.status_code == 303
+        assert "/rules?todo_saved=1" in (r_a_form.headers.get("Location") or "")
+        assert rule_engine.load_todo_config() == {"todo_for_supervisor": False, "todo_for_store": True}
+
+        # 原有 rules 未被破坏
+        saved_raw = json.loads((env_setup["config_dir"] / "rules.json").read_text(encoding="utf-8"))
+        assert len(saved_raw["rules"]) == 1
+        assert saved_raw["todo_config"] == {"todo_for_supervisor": False, "todo_for_store": True}
+
+    if old_auth is not None:
+        web_console.app.extensions["mhero_auth"] = old_auth
