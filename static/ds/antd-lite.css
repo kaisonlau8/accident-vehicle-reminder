@@ -509,7 +509,16 @@ a:hover { text-decoration: underline; }
 }
 
 /* 下拉触发按钮的箭头：DOM 在文本前（保证纯文本紧邻 </button>），视觉排到文本后 */
-.mi > button .dd-caret { order: 2; font-size: 10px; color: var(--ant-color-text-tertiary); }
+.mi > button .dd-caret {
+  order: 2;
+  font-size: 14px;
+  color: var(--ant-color-text-tertiary);
+  transition: transform var(--ds-motion-mid) var(--ds-motion-ease), color var(--ds-motion-fast) ease;
+}
+.mi.open > button .dd-caret {
+  transform: rotate(180deg);
+  color: var(--color-button-ghost-foreground);
+}
 
 /* ---- 4.4 下拉面板（浅色表面 / 圆角面板 / 柔和阴影） ---- */
 .ant-dropdown, .dd {
@@ -522,7 +531,7 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--ant-color-split);
   border-radius: var(--ant-radius-lg);
   box-shadow: var(--shadow-md);
-  padding: var(--ant-space-2);
+  padding: 6px;
   z-index: var(--ant-z-dropdown);
 }
 .mi.right .dd { left: auto; right: 0; }
@@ -543,14 +552,15 @@ a:hover { text-decoration: underline; }
 .ant-dropdown a, .ant-dropdown button.lnk {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   text-align: left;
-  padding: 5px 12px;
-  min-height: 32px;
+  padding: 7px 12px;
+  min-height: 36px;
   border: 0;
   background: none;
   font: var(--type-body-medium);
+  line-height: 1.35;
   color: var(--ant-color-text);
   border-radius: var(--ant-radius-md);
   cursor: pointer;
@@ -1271,7 +1281,7 @@ a:hover { text-decoration: underline; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 12px;
+  padding: 0 14px;
   font: var(--type-body-medium);
   line-height: 1;
   flex-shrink: 0;
@@ -1418,11 +1428,15 @@ a.ant-btn-loading.is-locked { pointer-events: none; }
    8. 数据录入：ant-input / ant-select / ant-checkbox / ant-form-item / ant-filter-bar
    ========================================================================== */
 
-/* ---- 8.1 输入框（语义描边 / 10px 圆角 / 2px 焦点环） ---- */
+/* ---- 8.1 输入框（语义描边 / 10px 圆角 / 严格垂直居中） ---- */
 .ant-input {
   height: var(--ant-control-height);
-  padding: 4px 12px;
-  font: var(--type-body);
+  padding: 0 12px;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: normal;
+  vertical-align: middle;
   color: var(--ant-color-text);
   background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border);
@@ -1430,44 +1444,106 @@ a.ant-btn-loading.is-locked { pointer-events: none; }
   max-width: 100%;
   transition: border-color .2s, box-shadow .2s;
 }
+textarea.ant-input {
+  height: auto;
+  min-height: 80px;
+  padding: 8px 12px;
+  line-height: var(--text-body-line);
+}
+input[type="file"].ant-input {
+  padding: 5px 10px;
+  line-height: 1.4;
+}
+input[type="file"].ant-input::file-selector-button {
+  height: 24px;
+  padding: 0 10px;
+  margin-right: 10px;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 6px;
+  background: var(--color-background-secondary-default);
+  color: var(--ant-color-text);
+  font: var(--type-caption-1-semibold);
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+}
 .ant-input::placeholder { color: var(--color-text-placeholder); }
 @media (hover: hover) {
-  .ant-input:hover, .ant-select:hover, form.filters :is(select, input):hover {
+  .ant-input:hover, form.filters input:hover {
     border-color: var(--color-border-button-hover);
   }
 }
 .ant-input:focus, .ant-select:focus,
+select:focus,
 form.filters select:focus, form.filters input:focus {
   outline: none;
   box-shadow: none;
 }
-.ant-input[disabled], .ant-select[disabled] {
+.ant-input[disabled] {
   color: var(--color-text-tertiary);
   background-color: var(--color-background-primary-disabled);
   border-color: var(--color-border-button-default);
   cursor: not-allowed;
 }
-.ant-input[aria-invalid="true"], .ant-select[aria-invalid="true"] { border-color: var(--color-border-error-default); }
+.ant-input[aria-invalid="true"], .ant-select[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--color-border-error-default); }
 
-/* ---- 8.2 下拉选择（原生 select 换装：去系统外观，右侧本地 SVG 箭头） ---- */
+/* ---- 8.2 下拉选择（全站所有单选 select 与 .ant-select 统一换装：禁用系统倒三角，右侧 BoardUI 轻质感圆角下拉按钮，文字严格垂直居中） ---- */
+select:not([multiple]):not([size]),
 .ant-select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
   height: var(--ant-control-height);
-  padding: 4px 28px 4px 11px;
-  font: var(--type-body);
+  padding: 0 38px 0 12px;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: normal;
+  vertical-align: middle;
   color: var(--ant-color-text);
-  background: var(--ant-color-bg-container)
-              url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23737373' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 14px 14px;
+  background-color: var(--ant-color-bg-container);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23f5f5f5' stroke='%23e8e8e8'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23525252' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 22px 22px;
   border: 1px solid var(--ant-color-border);
   border-radius: var(--ant-radius-md);
   cursor: pointer;
   max-width: 100%;
-  transition: border-color .2s, box-shadow .2s;
+  transition: border-color .2s, background-color .2s;
 }
+@media (hover: hover) {
+  select:not([multiple]):not([size]):hover:not(:disabled),
+  .ant-select:hover:not(:disabled) {
+    border-color: var(--color-border-button-hover);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23eff6ff' stroke='%23bedbff'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23155dfb' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+select:not([multiple]):not([size]):focus:not(:disabled),
+.ant-select:focus:not(:disabled) {
+  border-color: var(--color-accent-400);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23eff6ff' stroke='%23bedbff'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23155dfb' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+select:not([multiple]):not([size]):disabled,
+.ant-select[disabled] {
+  color: var(--color-text-tertiary);
+  background-color: var(--color-background-primary-disabled);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23f5f5f5' stroke='%23ebebeb'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23a3a3a3' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border-color: var(--color-border-button-default);
+  cursor: not-allowed;
+}
+.ant-select-sm {
+  height: var(--ant-control-height-sm);
+  padding: 0 30px 0 10px;
+  font-size: var(--ant-font-size-table);
+  border-radius: var(--radius-lg);
+  background-position: right 4px center;
+  background-size: 18px 18px;
+}
+select::-ms-expand,
 .ant-select::-ms-expand { display: none; }
 @supports selector(select::picker-icon) {
+  select::picker-icon,
   select.ant-select::picker-icon,
   .ant-select::picker-icon {
     display: none !important;
@@ -1941,11 +2017,11 @@ details.ant-collapse > summary::-webkit-details-marker { display: none; }
 details.ant-collapse > summary::after {
   content: '';
   margin-left: auto;
-  width: 12px;
-  height: 12px;
+  width: 22px;
+  height: 22px;
   flex: none;
-  background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='64 64 896 896'%3E%3Cpath fill='%238c8c8c' d='M840.4 300H183.6c-19.7 0-30.7 20.8-18.5 35l328.4 380.8c9.4 10.9 27.5 10.9 37 0L858.9 335c12.2-14.2 1.2-35-18.5-35z'/%3E%3C/svg%3E") no-repeat center / contain;
-  transition: transform .2s;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23f5f5f5' stroke='%23e8e8e8'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23525252' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 22px 22px;
+  transition: transform .2s var(--ds-motion-ease);
 }
 details.ant-collapse[open] > summary { border-bottom: 1px solid var(--ant-color-split); border-radius: var(--ant-radius-lg) var(--ant-radius-lg) 0 0; }
 details.ant-collapse[open] > summary::after { transform: rotate(180deg); }
@@ -2115,12 +2191,25 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
 
   /* 可点击控件最小高度 44px（热区；视觉字号不变） */
   .ant-btn, .btn,
-  button:not(.burger),
-  .ant-input, input[type="text"], input[type="password"], input[type="search"],
-  input[type="date"], input[type="number"],
-  .ant-select, select {
+  button:not(.burger) {
     min-height: var(--ant-control-height-mobile);
     height: auto;
+  }
+  .ant-input:not(textarea):not([type="file"]),
+  input[type="text"], input[type="password"], input[type="search"],
+  input[type="date"], input[type="number"] {
+    min-height: var(--ant-control-height-mobile);
+    height: var(--ant-control-height-mobile);
+    padding: 0 14px;
+    line-height: normal;
+  }
+  .ant-select, select:not([multiple]):not([size]) {
+    min-height: var(--ant-control-height-mobile);
+    height: var(--ant-control-height-mobile);
+    padding: 0 42px 0 14px;
+    background-position: right 9px center;
+    background-size: 24px 24px;
+    line-height: normal;
   }
   .ant-btn-sm, .btn-sm { min-height: var(--ant-control-height-mobile); }
   .ant-pagination .ant-pagination-item { min-width: var(--ant-control-height-mobile); height: var(--ant-control-height-mobile); }
@@ -2258,19 +2347,30 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
 /* ---- 21.6 筛选表单（旧 form.filters） ---- */
 form.filters { display: flex; gap: var(--ant-space-2) var(--ant-space-3); flex-wrap: wrap; align-items: center; padding: var(--ant-space-2) 0 4px; }
 form.filters label { font-size: var(--ant-font-size-table); color: var(--ant-color-text-secondary); }
-form.filters select, form.filters input {
-  padding: 4px 9px;
+form.filters input {
+  padding: 0 12px;
   border: 1px solid var(--ant-color-border);
   border-radius: var(--ant-radius-md);
   font-size: var(--ant-font-size-table);
   font-family: inherit;
-  background: var(--ant-color-bg-container);
+  line-height: normal;
+  background-color: var(--ant-color-bg-container);
   max-width: 100%;
-  min-height: var(--ant-control-height);
+  height: var(--ant-control-height);
   color: var(--ant-color-text);
 }
-form.filters .btn-primary { padding: 6px 18px; }
-form.filters input[type="checkbox"] { min-height: 0; width: 16px; height: 16px; accent-color: var(--ant-primary); }
+form.filters select {
+  border: 1px solid var(--ant-color-border);
+  border-radius: var(--ant-radius-md);
+  font-size: var(--ant-font-size-table);
+  font-family: inherit;
+  background-color: var(--ant-color-bg-container);
+  max-width: 100%;
+  height: var(--ant-control-height);
+  color: var(--ant-color-text);
+}
+form.filters .btn-primary { padding: 0 18px; }
+form.filters input[type="checkbox"] { min-height: 0; height: 16px; width: 16px; accent-color: var(--ant-primary); }
 
 /* ---- 21.7 表格（旧全局裸 table 样式；th 粘性、斑马、悬停均在此单层定义） ---- */
 .tw { min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: var(--ant-radius-md); max-width: 100%; }
@@ -2399,13 +2499,28 @@ input[type="text"], input[type="password"], input[type="search"], input[type="da
 /* ---- 21.14 移动端触控兜底（必须放在兼容层之后：旧 class 的 32px 定义会被
           前面的规则按“后者优先”覆盖，这里统一收口到 44px 最小触控高度） ---- */
 @media (max-width: 768px) {
-  .ant-btn, .ant-btn-sm, .btn, .btn-sm, button:not(.burger),
-  .ant-input, .ant-select,
-  form.filters select, form.filters input,
-  input[type="text"], input[type="password"], input[type="search"],
-  input[type="date"], input[type="number"], select {
+  .ant-btn, .ant-btn-sm, .btn, .btn-sm, button:not(.burger) {
     min-height: var(--ant-control-height-mobile);
     height: auto;
+  }
+  .ant-input:not(textarea):not([type="file"]),
+  form.filters input:not([type="checkbox"]):not([type="radio"]),
+  input[type="text"], input[type="password"], input[type="search"],
+  input[type="date"], input[type="number"] {
+    min-height: var(--ant-control-height-mobile);
+    height: var(--ant-control-height-mobile);
+    padding: 0 14px;
+    line-height: normal;
+  }
+  .ant-select,
+  form.filters select,
+  select:not([multiple]):not([size]) {
+    min-height: var(--ant-control-height-mobile);
+    height: var(--ant-control-height-mobile);
+    padding: 0 42px 0 14px;
+    background-position: right 9px center;
+    background-size: 24px 24px;
+    line-height: normal;
   }
   .ant-chip { min-height: var(--ant-control-height-mobile); height: auto; }
   .ant-check-hit { min-width: var(--ant-control-height-mobile); min-height: var(--ant-control-height-mobile); }
@@ -2831,7 +2946,34 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   border: 1px solid var(--color-border-button-default);
   box-shadow: var(--shadow-lg);
 }
-.ant-modal-content { border-radius: var(--radius-2-5xl); }
+.ant-modal-content { border-radius: var(--radius-2-5xl); overflow: hidden; }
+.ant-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--color-separator-border);
+}
+.ant-modal-title {
+  margin: 0;
+  font: var(--type-headline);
+  color: var(--color-text-primary);
+  line-height: 1.4;
+}
+.ant-modal-body {
+  padding: 20px 24px;
+  font: var(--type-body);
+  line-height: 1.6;
+}
+.ant-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--color-separator-border);
+}
 .ant-modal.is-open { opacity: 1; transform: none; }
 
 /* ---- 26.6 顶栏滚动阴影 ---- */
