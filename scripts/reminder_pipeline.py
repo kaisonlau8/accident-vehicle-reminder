@@ -74,7 +74,7 @@ def run_pipeline(
     # ── Step 2: 规则评估 ─────────────────────────────────────
     print("\n[2/4] 规则评估...")
     stores_config = load_stores_config()
-    results = evaluate_rules(data, stores_config)
+    results = evaluate_rules(data, stores_config, persist_history=not dry_run)
 
     alert_count = len(results["alerts"])
     store_count = len(results["store_reports"])
@@ -84,7 +84,7 @@ def run_pipeline(
     print(f"  告警: {alert_count} 条")
     print(f"  门店报表: {store_count} 个门店")
     print(f"  区域报表: {region_count} 个区域")
-    print(f"  全国: 在修 {national['total_vehicles']} 台 | 7天 {national['count_7d']} | 10天 {national['count_10d']} | 11天 {national['count_11d']}")
+    print(f"  全国: 在修 {national['total_vehicles']} 台 | 7天 {national['count_7d']} | 10天 {national['count_10d']} | 14天 {national.get('count_14d', 0)}")
 
     if dry_run:
         print("\n[DRY RUN] 仅评估，不发送消息")
@@ -105,27 +105,41 @@ def run_pipeline(
 
     # ── Step 4: 消息发送 ─────────────────────────────────────
     print("\n[4/4] 消息发送...")
-    dispatch_stats = {"total_sent": 0, "total_failed": 0}
+    dispatch_stats = {
+        "total_sent": 0,
+        "total_failed": 0,
+        "todo_created": 0,
+        "todo_updated": 0,
+        "todo_completed": 0,
+        "todo_failed": 0,
+        "todo_permission_denied": 0,
+    }
 
     if rules_filter is None or 1 in rules_filter or 2 in rules_filter:
         alerts = [a for a in results["alerts"]
                   if rules_filter is None or a["rule_id"] in rules_filter]
-        r = dispatch_alerts(alerts)
+        r = dispatch_alerts(
+            alerts,
+            dry_run=dry_run,
+            snapshot_date=results.get("snapshot_date"),
+        )
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
+        for k in ("todo_created", "todo_updated", "todo_completed", "todo_failed", "todo_permission_denied"):
+            dispatch_stats[k] += r.get(k, 0)
 
     if rules_filter is None or 3 in rules_filter:
-        r = dispatch_store_reports(results["store_reports"])
+        r = dispatch_store_reports(results["store_reports"], dry_run=dry_run)
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
 
     if rules_filter is None or 4 in rules_filter:
-        r = dispatch_region_reports(results["region_reports"])
+        r = dispatch_region_reports(results["region_reports"], dry_run=dry_run)
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
 
     if rules_filter is None or 5 in rules_filter:
-        r = dispatch_national_report(national, excel_path)
+        r = dispatch_national_report(national, excel_path, dry_run=dry_run)
         dispatch_stats["total_sent"] += r["total_sent"]
         dispatch_stats["total_failed"] += r["total_failed"]
 

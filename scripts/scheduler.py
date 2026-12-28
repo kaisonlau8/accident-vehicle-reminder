@@ -155,31 +155,54 @@ def run_morning_alerts(xlsx_path: str | None = None, skip_crawl: bool = False, t
             print("[ERROR] 无可用数据")
             return
 
+    test_mode = test_phone is not None
     stores_config = load_stores_config()
-    results = evaluate_rules(data, stores_config)
+    results = evaluate_rules(data, stores_config, persist_history=not test_mode)
 
     if test_phone:
         _override_recipients(results, test_phone)
 
-    # 发送所有 ≥7天告警（已按分级标记）
+    # 发送所有 ≥7天告警（已按分级标记）并同步飞书 Todo（正式模式自动闭环已解决 VIN）
     alerts = results["alerts"]
     if alerts:
         print(f"发现 {len(alerts)} 条超期告警:")
         for a in alerts:
             print(f"  Rule {a['rule_id']}: {a['store_name']} | {a['vin'][-8:]} | {a['days_in_shop']}天")
-        dispatch_results = dispatch_alerts(alerts)
-        print(f"告警发送: 成功 {dispatch_results['total_sent']} | 失败 {dispatch_results['total_failed']}")
     else:
         print("当前无超期告警")
 
+    if alerts or not test_mode:
+        dispatch_results = dispatch_alerts(
+            alerts,
+            test_mode=test_mode,
+            snapshot_date=results.get("snapshot_date"),
+        )
+        if alerts or dispatch_results.get("todo_completed"):
+            print(
+                f"告警发送: 成功 {dispatch_results['total_sent']} | 失败 {dispatch_results['total_failed']}"
+                f" | Todo 新增 {dispatch_results.get('todo_created', 0)}"
+                f" 更新 {dispatch_results.get('todo_updated', 0)}"
+                f" 完成 {dispatch_results.get('todo_completed', 0)}"
+            )
+
     # 发送门店报表（card + Excel）
     store_excel_paths = generate_all_store_reports(results)
-    r3 = dispatch_store_reports(results["store_reports"], store_excel_paths, skip_filter=test_phone is not None)
+    r3 = dispatch_store_reports(
+        results["store_reports"],
+        store_excel_paths,
+        skip_filter=test_mode,
+        test_mode=test_mode,
+    )
     print(f"门店报表发送: 成功 {r3['total_sent']} | 失败 {r3['total_failed']}")
 
     # 发送区域报表（card + Excel）
     region_excel_paths = generate_all_region_reports(results)
-    r4 = dispatch_region_reports(results["region_reports"], region_excel_paths, skip_filter=test_phone is not None)
+    r4 = dispatch_region_reports(
+        results["region_reports"],
+        region_excel_paths,
+        skip_filter=test_mode,
+        test_mode=test_mode,
+    )
     print(f"区域报表发送: 成功 {r4['total_sent']} | 失败 {r4['total_failed']}")
 
 
@@ -204,8 +227,10 @@ def run_evening_reports(xlsx_path: str | None = None, skip_crawl: bool = False, 
             print("[ERROR] 无可用数据")
             return
 
+    test_mode = test_phone is not None
     stores_config = load_stores_config()
-    results = evaluate_rules(data, stores_config)
+    # 17:00 仅发 Rule 3/4/5 汇总报表，不触发 Rule 1 告警也不改写告警历史
+    results = evaluate_rules(data, stores_config, persist_history=False)
 
     if test_phone:
         _override_recipients(results, test_phone)
@@ -223,16 +248,26 @@ def run_evening_reports(xlsx_path: str | None = None, skip_crawl: bool = False, 
 
     # 发送门店报表（card + Excel）
     store_excel_paths = generate_all_store_reports(results)
-    r3 = dispatch_store_reports(results["store_reports"], store_excel_paths, skip_filter=test_phone is not None)
+    r3 = dispatch_store_reports(
+        results["store_reports"],
+        store_excel_paths,
+        skip_filter=test_mode,
+        test_mode=test_mode,
+    )
     print(f"门店报表发送: 成功 {r3['total_sent']} | 失败 {r3['total_failed']}")
 
     # 发送区域报表（card + Excel）
     region_excel_paths = generate_all_region_reports(results)
-    r4 = dispatch_region_reports(results["region_reports"], region_excel_paths, skip_filter=test_phone is not None)
+    r4 = dispatch_region_reports(
+        results["region_reports"],
+        region_excel_paths,
+        skip_filter=test_mode,
+        test_mode=test_mode,
+    )
     print(f"区域报表发送: 成功 {r4['total_sent']} | 失败 {r4['total_failed']}")
 
     # 发送全国报表
-    r5 = dispatch_national_report(national, excel_path)
+    r5 = dispatch_national_report(national, excel_path, test_mode=test_mode)
     print(f"全国报表发送: 成功 {r5['total_sent']} | 失败 {r5['total_failed']}")
 
 

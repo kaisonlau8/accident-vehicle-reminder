@@ -8,6 +8,8 @@
 """
 
 import json
+import os
+import tempfile
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
@@ -29,10 +31,19 @@ def _load_alert_history() -> dict:
 
 
 def _save_alert_history(history: dict):
-    """保存告警历史。"""
+    """原子保存告警历史，避免并发读取到半写入 JSON。"""
     FOLLOWUP_DIR.mkdir(parents=True, exist_ok=True)
-    with open(ALERT_HISTORY_PATH, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
+    fd, tmp_path = tempfile.mkstemp(prefix=".alert_history-", suffix=".tmp", dir=str(FOLLOWUP_DIR))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, ALERT_HISTORY_PATH)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _cell(value) -> str:
@@ -338,7 +349,12 @@ def _filter_assessed_records(records: list[dict], stores_config: dict) -> tuple[
     return kept, ignored
 
 
-def evaluate_rules(repair_orders: dict, stores_config: dict | None = None) -> dict:
+def evaluate_rules(
+    repair_orders: dict,
+    stores_config: dict | None = None,
+    *,
+    persist_history: bool = True,
+) -> dict:
     """评估所有规则，返回通知任务。"""
     if stores_config is None:
         stores_config = load_stores_config()
@@ -386,15 +402,18 @@ def evaluate_rules(repair_orders: dict, stores_config: dict | None = None) -> di
             phones = _store_manager_targets(stores_config, store_code)
             directory_region = _directory_region(rec, stores_config)
 
-            # 告警历史追踪
+            # 告警历史追踪（保留已有 task_guids / completed_task_guids 等字段）
             hist_entry = alert_history.get(vin)
-            if hist_entry:
-                alert_count = hist_entry["alert_count"] + 1
-                first_alert_date = hist_entry["first_alert_date"]
+            updated_entry = dict(hist_entry) if isinstance(hist_entry, dict) else {}
+            if isinstance(hist_entry, dict) and "alert_count" in hist_entry and "first_alert_date" in hist_entry:
+                alert_count = int(hist_entry["alert_count"]) + 1
+                first_alert_date = str(hist_entry["first_alert_date"])
             else:
                 alert_count = 1
                 first_alert_date = snapshot_date
-            alert_history[vin] = {"first_alert_date": first_alert_date, "alert_count": alert_count}
+            updated_entry["first_alert_date"] = first_alert_date
+            updated_entry["alert_count"] = alert_count
+            alert_history[vin] = updated_entry
 
             msg = _format_level_message(level, rec)
 
@@ -415,9 +434,11 @@ def evaluate_rules(repair_orders: dict, stores_config: dict | None = None) -> di
                 "message": msg,
                 "alert_count": alert_count,
                 "first_alert_date": first_alert_date,
+                "snapshot_date": snapshot_date,
             })
 
-    _save_alert_history(alert_history)
+    if persist_history:
+        _save_alert_history(alert_history)
 
     # ── Rule 3, 4, 5: 汇总报表 ────────────────────────────
     # records 已在入口按飞书参与考核门店清单过滤。
