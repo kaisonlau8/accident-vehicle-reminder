@@ -4,8 +4,9 @@
 <h2 style="font-size:20px; margin-bottom:16px;">门店联系人</h2>
 
 {% if sync_message %}
-<div class="card" style="border-left:4px solid {% if sync_ok %}var(--turquoise){% else %}var(--red){% endif %};">
-  <p>{{ sync_message }}</p>
+<div class="ant-alert {{ 'ant-alert-success' if sync_ok else 'ant-alert-error' }} ant-mb-4">
+  <span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="{{ '#i-check-circle' if sync_ok else '#i-close-circle' }}"/></svg></span>
+  <div class="ant-alert-content">{{ sync_message }}</div>
 </div>
 {% endif %}
 

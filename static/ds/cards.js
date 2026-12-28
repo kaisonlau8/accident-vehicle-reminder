@@ -584,7 +584,8 @@
       if (!external && u.pathname === location.pathname && !a.closest('.ant-pagination')) return;
       var name = external ? 'export' : 'right';
       if (external) { a.target = '_blank'; a.rel = (a.rel + ' noopener').trim().split(/\s+/).filter(function (v,i,x) { return x.indexOf(v) === i; }).join(' '); }
-      if (!a.querySelector('use[href="#i-' + name + '"]') && !a.querySelector('use[href="#i-arrow-left"]')) a.appendChild(icon(name, 'ds-link-icon'));
+      var isBtnWithIcon = (a.classList.contains('ant-btn') || a.classList.contains('btn')) && a.querySelector('svg.ai');
+      if (!isBtnWithIcon && !a.querySelector('use[href="#i-' + name + '"]') && !a.querySelector('use[href="#i-arrow-left"]')) a.appendChild(icon(name, 'ds-link-icon'));
       a.classList.add('ds-page-link');
     });
   }
@@ -664,6 +665,8 @@
   }
   function ensureBreadcrumb(config, heading) {
     var host = heading.parentNode;
+    var scope = config.closest('.container') || config;
+    if (scope && scope.querySelector('.ant-breadcrumb:not([data-ds-auto])')) return;
     var crumb = config.querySelector('.ant-breadcrumb[data-ds-auto]');
     var label = config.dataset.dsBackLabel || '返回';
     var current = titleText(heading);

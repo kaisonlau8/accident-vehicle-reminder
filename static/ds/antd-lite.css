@@ -80,10 +80,10 @@
   --color-accent-950: var(--color-blue-950);
 
   --color-text-primary: var(--color-neutral-950);
-  --color-text-secondary: var(--color-neutral-500);
-  --color-text-tertiary: var(--color-neutral-400);
-  --color-text-placeholder: var(--color-neutral-400);
-  --color-text-disabled: var(--color-neutral-300);
+  --color-text-secondary: #595959;
+  --color-text-tertiary: #666666;
+  --color-text-placeholder: var(--color-neutral-500);
+  --color-text-disabled: var(--color-neutral-400);
   --color-text-white: var(--color-white);
   --color-foreground-icon-secondary: var(--color-neutral-500);
   --color-background-full: var(--color-white);
@@ -143,9 +143,9 @@
   --color-chart-8: #fdc700;
   --color-chart-9: #7c86ff;
 
-  --gradient-button-primary-default: linear-gradient(180deg, var(--color-accent-500), var(--color-accent-600));
-  --gradient-button-primary-hover: linear-gradient(180deg, var(--color-accent-400), var(--color-accent-500));
-  --gradient-button-primary-active: linear-gradient(180deg, var(--color-accent-600), var(--color-accent-700));
+  --gradient-button-primary-default: linear-gradient(180deg, var(--color-accent-600), var(--color-accent-700));
+  --gradient-button-primary-hover: linear-gradient(180deg, var(--color-accent-500), var(--color-accent-600));
+  --gradient-button-primary-active: linear-gradient(180deg, var(--color-accent-700), var(--color-accent-800));
   --gradient-button-primary-disabled: linear-gradient(180deg, var(--color-neutral-200), var(--color-neutral-300));
   --gradient-button-danger-default: linear-gradient(180deg, #fb2c36, #e7000b);
   --gradient-button-danger-hover: linear-gradient(180deg, #ff6467, #fb2c36);
@@ -308,9 +308,9 @@
   --ant-shadow-card: var(--shadow-card);
   --ant-shadow-dropdown: var(--shadow-dropdown);
 
-  /* ---- 控件规格：高 36（sm 24 / lg 40），移动端热区 >=44 ---- */
+  /* ---- 控件规格：高 36（sm 28 / lg 40），移动端热区 >=44 ---- */
   --ant-control-height: 36px;
-  --ant-control-height-sm: 24px;
+  --ant-control-height-sm: 28px;
   --ant-control-height-lg: 40px;
   --ant-control-height-mobile: 44px;
 
@@ -410,6 +410,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   vertical-align: -.125em;
   display: inline-block;
   flex: none;
+}
+/* Flex 容器内的图标改用 block，消除基线偏移，与文字严格垂直居中。 */
+:is(.ant-btn, .btn, .ant-tag, .badge, .ant-chip, .ant-segmented-item, .brand,
+    .mi > a, .mi > button, .ant-menu-item > a, .ant-menu-item > button,
+    .dd a, .dd button.lnk, .ant-dropdown a, .ant-dropdown button.lnk,
+    .ds-collapse-toggle, .ds-native-summary, .ds-close, .ds-subbar-back) > .ai {
+  display: block;
+  vertical-align: middle;
 }
 
 /* ==========================================================================
@@ -1031,13 +1039,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .ant-page-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--ant-space-2) var(--ant-space-4);
   margin: var(--ant-space-2) 0 var(--ant-space-4);
   min-width: 0;
 }
 .ant-page-header .ant-page-header-heading { flex: 1 1 260px; min-width: 0; }
 .ant-page-header h1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ant-space-2);
   font: var(--type-title-1);
   color: var(--ant-color-text);
 }
@@ -1048,12 +1060,27 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   color: var(--ant-color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
+.ant-page-header > .ant-page-header-meta {
+  margin-top: 0;
+  display: inline-flex;
+  align-items: center;
+}
 .ant-page-header-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ant-space-2);
   align-items: center;
   margin-left: auto;
+}
+.ant-page-header-actions > form,
+.ant-card-extra > form,
+.ant-filter-actions > form,
+.ant-flex > form,
+.actions > form {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ant-space-2);
+  margin: 0;
 }
 .ant-page-header-actions .ant-input, .ant-page-header-actions select { width: auto; }
 
@@ -1214,7 +1241,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   color: var(--ant-color-text);
   margin: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--ant-space-2);
   flex-wrap: wrap;
   min-width: 0;
@@ -1226,6 +1253,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .ant-card-head .ant-card-extra { display: flex; gap: var(--ant-space-2); align-items: center; flex-wrap: wrap; font-weight: 400; }
 .ant-card-body { padding: var(--ant-space-5); }
 .ant-card.ant-card-compact .ant-card-body { padding: var(--ant-space-4); }
+/* 表格直出卡片：消除外卡片与内表框的双层边框嵌套 */
+.ant-card.ant-card-table > .ant-card-body { padding: 0; }
+.ant-card.ant-card-table > .ant-card-body > .ant-table-wrap,
+.ant-card.ant-card-table > .ant-card-body > .tw {
+  border: 0;
+  border-radius: 0 0 var(--radius-2-5xl) var(--radius-2-5xl);
+}
 
 /* ==========================================================================
    7. ant-btn（默认白底描边 / primary / dashed / text / link / danger；sm / lg / icon）
@@ -1235,8 +1269,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 12px;
+  padding: 0 12px;
   font: var(--type-body-medium);
+  line-height: 1;
+  flex-shrink: 0;
   vertical-align: middle;
   white-space: nowrap;
   text-decoration: none;
@@ -1312,18 +1348,18 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 
 /* 尺寸 */
-.ant-btn-sm { height: var(--ant-control-height-sm); padding: 0 8px; border-radius: var(--radius-lg); font: var(--type-caption-1-semibold); }
-.ant-btn-lg { height: var(--ant-control-height-lg); padding: 6px 16px; font: var(--type-headline); }
+.ant-btn-sm { height: var(--ant-control-height-sm); padding: 0 10px; border-radius: var(--radius-lg); font: var(--type-caption-1-semibold); line-height: 1; }
+.ant-btn-lg { height: var(--ant-control-height-lg); padding: 0 16px; font: var(--type-headline); line-height: 1; }
 
 /* 图标按钮（正方形）与纯图标对齐 */
 .ant-btn.ant-btn-icon { width: var(--ant-control-height); padding: 0; }
 .ant-btn-sm.ant-btn-icon { width: var(--ant-control-height-sm); }
-.ant-btn .ai { font-size: 14px; }
-.ant-btn-sm .ai { font-size: 12px; }
+.ant-btn .ai, .btn .ai { font-size: 14px; }
+.ant-btn-sm .ai, .btn-sm .ai { font-size: 13px; }
 
 /* 禁用 */
 .ant-btn[disabled], .ant-btn.ant-btn-disabled, .btn[disabled] {
-  color: var(--ant-color-text-quaternary);
+  color: var(--color-text-secondary);
   background: var(--color-background-primary-disabled);
   border-color: var(--ant-color-border);
   box-shadow: none;
@@ -1331,7 +1367,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   pointer-events: none;
 }
 .ant-btn-primary[disabled], .ant-btn-primary.ant-btn-disabled, .btn-primary[disabled] {
-  background-image: var(--gradient-button-primary-disabled);
+  color: var(--color-text-secondary);
+  background: var(--color-background-tertiary-default);
+  background-image: none;
+  border-color: var(--ant-color-border);
 }
 
 /* loading：保持按钮本色，整体 65% 透明度 + 旋转图标（antd Button loading，不用禁用灰底） */
@@ -1427,10 +1466,12 @@ form.filters select:focus, form.filters input:focus {
 }
 
 /* ---- 8.3 复选框 ---- */
-.ant-checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-height: 28px; }
+.ant-checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-height: 28px; line-height: 1.25; white-space: nowrap; }
 .ant-checkbox input[type="checkbox"] {
   width: 16px;
   height: 16px;
+  margin: 0;
+  flex: none;
   accent-color: var(--ant-primary);
   cursor: pointer;
 }
@@ -1446,7 +1487,9 @@ form.filters select:focus, form.filters input:focus {
 .ant-form-item-hint { margin-top: 2px; font-size: var(--ant-font-size-sm); color: var(--ant-color-text-secondary); }
 .ant-form-horizontal { display: flex; flex-wrap: wrap; gap: var(--ant-space-3) var(--ant-space-5); align-items: flex-end; }
 .ant-form-horizontal .ant-form-item { margin-bottom: 0; }
-.ant-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--ant-space-3) var(--ant-space-4); }
+.ant-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--ant-space-3) var(--ant-space-4); align-items: end; margin-bottom: var(--ant-space-4); }
+.ant-form-row:last-child { margin-bottom: 0; }
+.ant-form-row > .ant-form-item { margin-bottom: 0; }
 
 /* ---- 8.5 筛选条（卡片内 flex-wrap：条件组 label+control 成对 + 右侧动作组） ---- */
 .ant-filter-bar {
@@ -1481,7 +1524,7 @@ form.filters select:focus, form.filters input:focus {
   max-width: 100%;
 }
 .ant-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--ant-font-size-base); }
-.ant-table th, .ant-table td { padding: var(--ant-space-4); text-align: left; border-bottom: 1px solid var(--color-border-table); }
+.ant-table th, .ant-table td { padding: var(--ant-space-4); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--color-border-table); }
 .ant-table th {
   background: var(--ant-table-header-bg);
   font-weight: 600;
@@ -1597,16 +1640,16 @@ form.filters select:focus, form.filters input:focus {
     display: grid !important;
     grid-template-columns: minmax(4.5em, 38%) minmax(0, 1fr);
     column-gap: var(--ant-space-3); align-items: start;
-    min-height: 26px;
-    padding: 4px 0 !important;
+    min-height: 28px;
+    padding: 6px 0 !important;
     text-align: left !important;
-    line-height: 1.35;
+    line-height: 1.4;
   }
   .ant-table-cards td[data-label]:not([data-label=""]):not([data-card-title]):not([data-cards-full]):not([colspan])::before {
     content: attr(data-label);
     grid-column: 1; grid-row: 1; align-self: start;
     font-size: var(--ant-font-size-sm); color: var(--ant-color-text-secondary);
-    line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+    line-height: 1.4; white-space: normal; overflow-wrap: anywhere;
   }
   .ant-table-cards td[data-label]:not([data-label=""]):not([data-card-title]):not([data-cards-full]):not([colspan]) > .ds-card-value {
     grid-column: 2; grid-row: 1;
@@ -1615,30 +1658,34 @@ form.filters select:focus, form.filters input:focus {
   }
   .ant-table-cards td[data-label] .ant-tag { margin-right: 4px; }
 
-  /* 值列中的 tag / badge 与文字同高，不再用 22px 胶囊高度撑行 */
+  /* 值列中的 tag / badge 保持清爽胶囊呼吸感 */
   .ant-table-cards .ds-card-value .ant-tag,
   .ant-table-cards .ds-card-value .badge {
-    display: inline-flex !important; align-items: center !important;
-    height: auto !important; min-height: 0 !important;
-    padding-top: 0 !important; padding-bottom: 0 !important;
-    line-height: 1.25 !important; vertical-align: top;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    height: auto !important; min-height: 22px !important;
+    padding: 2px 8px !important;
+    line-height: 1.25 !important; vertical-align: middle;
   }
 
-  /* 值列里的按钮/链接：本体与文本行同高，不再保留 34/44px 实体高度；
+  /* 值列里的按钮/链接：紧凑胶囊本体保留呼吸内边距，不再挤贴文字上下缘；
      点击热区交给不占布局的 ::after（上下不出 td padding，横向至少 44px）。 */
   .ant-table-cards .ds-card-value a:not(.ant-tag):not(.ant-chip),
   .ant-table-cards .ds-card-value button:not(.select-trigger):not(.burger),
   .ant-table-cards .ds-card-value .ant-btn:not(.select-trigger),
   .ant-table-cards .ds-card-value .btn {
-    display: inline-flex; align-items: center;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
     width: auto; height: auto !important; min-height: 0 !important;
     margin: 0; padding-top: 0 !important; padding-bottom: 0 !important;
-    line-height: 1.25 !important; vertical-align: top;
+    line-height: 1.35 !important; vertical-align: middle;
     max-width: 100%; white-space: normal; overflow-wrap: anywhere;
   }
   .ant-table-cards .ds-card-value button,
   .ant-table-cards .ds-card-value .ant-btn,
-  .ant-table-cards .ds-card-value .btn { white-space: nowrap; }
+  .ant-table-cards .ds-card-value .btn {
+    white-space: nowrap;
+    padding: 4px 10px !important;
+    line-height: 1.25 !important;
+  }
   .ant-table-cards .ds-card-value .ant-check-hit {
     display: inline-flex !important; align-items: center !important;
     width: auto !important; height: auto !important;
@@ -1757,11 +1804,14 @@ form.filters select:focus, form.filters input:focus {
 .ant-tag, .badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   padding: 0 8px;
   height: 22px;
   font: var(--type-caption-1);
+  line-height: 1;
   letter-spacing: var(--text-caption-1-tracking);
+  vertical-align: middle;
   border-radius: var(--radius-full);
   border: 1px solid transparent;
   background: var(--color-badge-neutral-background);
@@ -2169,7 +2219,7 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
   margin-bottom: var(--ant-space-3);
   border-bottom: 1px solid var(--ant-color-split);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--ant-space-2);
   flex-wrap: wrap;
 }
@@ -2193,7 +2243,7 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
 
 /* ---- 21.5 旧按钮尺寸与导出样式，基础样式见第 7 节 ---- */
 .btn-export { color: var(--ant-color-text); }
-.btn-sm { padding: 3px 8px; min-height: var(--ant-control-height-sm); height: auto; font: var(--type-caption-1-semibold); }
+.btn-sm { padding: 0 10px; min-height: var(--ant-control-height-sm); height: var(--ant-control-height-sm); font: var(--type-caption-1-semibold); line-height: 1; }
 
 /* ---- 21.6 筛选表单（旧 form.filters） ---- */
 form.filters { display: flex; gap: var(--ant-space-2) var(--ant-space-3); flex-wrap: wrap; align-items: center; padding: var(--ant-space-2) 0 4px; }
@@ -2219,6 +2269,7 @@ table { width: 100%; border-collapse: collapse; font-size: var(--ant-font-size-t
 th {
   background: var(--ant-table-header-bg);
   text-align: left;
+  vertical-align: middle;
   padding: 7px 10px;
   font-weight: 600;
   font-size: 12.5px;
@@ -2231,7 +2282,7 @@ th {
   z-index: var(--ant-z-sticky-header);
 }
 th.nosort { cursor: default; }
-td { padding: 6px 10px; border-bottom: 1px solid var(--color-border-table); background: var(--ant-color-bg-container); }
+td { padding: 7px 10px; vertical-align: middle; border-bottom: 1px solid var(--color-border-table); background: var(--ant-color-bg-container); }
 tbody tr:nth-child(even) td { background: var(--ant-table-stripe-bg); }
 tbody tr:hover td { background: var(--ant-table-row-hover); }
 tfoot td { font-weight: 600; background: var(--ant-table-header-bg); }

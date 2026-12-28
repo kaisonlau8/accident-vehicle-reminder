@@ -4,7 +4,7 @@
 <h2 style="font-size:20px; margin-bottom:16px;">手动触发任务</h2>
 
 {% if task_status.running %}
-<div class="card" style="border-left: 4px solid var(--orange);">
+<div class="card">
   <h2>正在执行: {{ task_status.task }} <span class="antd-inline-spin" data-inline-spin="small"></span></h2>
   <p style="color:var(--gray);">开始时间: {{ task_status.started_at }}</p>
   <div class="boardui-scroll log-wrap">
@@ -28,7 +28,7 @@ setInterval(function() {
 }, 3000);
 </script>
 {% elif task_status.result %}
-<div class="card" style="border-left: 4px solid var(--turquoise);">
+<div class="card">
   <h2>任务已完成: {{ task_status.task }}</h2>
   {% if task_status.result.error %}
   <p style="color:var(--red);">错误: {{ task_status.result.error }}</p>
@@ -40,7 +40,7 @@ setInterval(function() {
 </div>
 {% endif %}
 
-<div class="card" style="border-left: 4px solid var(--blue);">
+<div class="card">
   <h2>爬取 DMS 数据</h2>
   <p style="color:var(--gray); margin-bottom:12px;">启动浏览器爬取维修工单，然后自动导入生成 JSON 快照。需要浏览器会话在线。</p>
   <button type="button" class="btn btn-primary"
@@ -54,7 +54,7 @@ setInterval(function() {
 </div>
 
 {% if xlsx_files %}
-<div class="card" style="border-left: 4px solid var(--turquoise);">
+<div class="card">
   <h2>导入已有 Excel</h2>
   <p style="color:var(--gray); margin-bottom:12px;">选择 output/ 中已爬取的 Excel 文件，直接导入生成 JSON 快照。</p>
   <div class="table-scroll" role="region" aria-label="可导入的 Excel 文件（可横向滚动）" tabindex="0">
@@ -83,7 +83,7 @@ setInterval(function() {
 </div>
 {% endif %}
 
-<div class="card" style="border-left: 4px solid var(--yellow);">
+<div class="card">
   <h2>执行 10:00 任务（测试模式）</h2>
   <p style="color:var(--gray); margin-bottom:12px;">使用最新快照数据，所有消息发给指定测试手机号。</p>
   <div class="form-row" style="flex-wrap:wrap;">
@@ -104,7 +104,7 @@ setInterval(function() {
     onclick="runTest()">执行测试</button>
 </div>
 
-<div class="card" style="border-left: 4px solid var(--turquoise);">
+<div class="card">
   <h2>执行正式任务</h2>
   <p style="color:var(--gray); margin-bottom:12px;">按规则通知对应收件人，不替换手机号。</p>
   <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
