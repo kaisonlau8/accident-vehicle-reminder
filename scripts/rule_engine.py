@@ -162,6 +162,47 @@ def _person_reachable(person: dict | None) -> bool:
     return bool(str(person.get("open_id") or "").strip() or str(person.get("phone") or "").strip())
 
 
+SEGMENTS_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "store_segments.json"
+
+
+def _load_store_groups_overlay() -> dict:
+    """读取 m-hero-groups 门店分群与旧店编码映射（优先 MHERO_GROUPS_EXPORT_PATH，其次本地缓存）。"""
+    export_file = os.getenv("MHERO_GROUPS_EXPORT_PATH", "").strip()
+    if export_file:
+        path = Path(export_file).expanduser()
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("stores"), list):
+                    store_segments = {
+                        str(s.get("code") or "").strip(): list(s.get("segments") or [])
+                        for s in data["stores"]
+                        if isinstance(s, dict) and s.get("code")
+                    }
+                    code_aliases = {}
+                    for rec in (data.get("store_mappings") or {}).values():
+                        if isinstance(rec, dict) and rec.get("status") == "mapped":
+                            rc = str(rec.get("raw_code") or "").strip().upper()
+                            tc = str(rec.get("target_code") or "").strip().upper()
+                            if rc and tc and rc != tc and rc not in code_aliases:
+                                code_aliases[rc] = tc
+                    return {
+                        "segments": data.get("segments") or [],
+                        "store_segments": store_segments,
+                        "store_code_aliases": code_aliases,
+                    }
+            except (OSError, ValueError):
+                pass
+    if SEGMENTS_CACHE_PATH.is_file():
+        try:
+            cached = json.loads(SEGMENTS_CACHE_PATH.read_text(encoding="utf-8"))
+            if isinstance(cached, dict):
+                return cached
+        except (OSError, ValueError):
+            pass
+    return {"segments": [], "store_segments": {}, "store_code_aliases": {}}
+
+
 def load_stores_config() -> dict:
     """从 list.xlsx 读取门店→区域→督导/售后负责人。
 
@@ -252,9 +293,16 @@ def load_stores_config() -> dict:
         if region_key and _person_reachable(supervisor):
             regions[region_key] = {"name": region_name, "supervisor": supervisor}
 
+    overlay = _load_store_groups_overlay()
+    store_segments = overlay.get("store_segments") or {}
+    for code, info in stores.items():
+        info["segments"] = list(store_segments.get(code) or [])
+
     return {
         "stores": stores,
         "regions": regions,
+        "segments": list(overlay.get("segments") or []),
+        "store_code_aliases": dict(overlay.get("store_code_aliases") or {}),
         "national_recipients": _load_national_recipients(),
     }
 
@@ -328,8 +376,14 @@ _missing_manager_logged: set[str] = set()
 
 
 def _store_manager_targets(store_config: dict, store_code: str) -> list[dict]:
-    """门店告警和门店报表发给全部可达的售后业务负责人。"""
-    store_info = store_config.get("stores", {}).get(store_code, {})
+    """门店告警和门店报表发给全部可达的售后业务负责人（支持 m-hero-groups 旧店编码映射回退）。"""
+    stores_map = store_config.get("stores", {})
+    store_info = stores_map.get(store_code)
+    if not store_info:
+        alias_target = (store_config.get("store_code_aliases") or {}).get(str(store_code or "").strip().upper())
+        if alias_target:
+            store_info = stores_map.get(alias_target)
+    store_info = store_info or {}
     managers = store_info.get("service_managers")
     people = list(managers) if isinstance(managers, list) else []
     # 兼容只有单个 service_manager 的旧配置/旧表。

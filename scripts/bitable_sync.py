@@ -395,6 +395,66 @@ def contacts_stores_to_rows(stores: list[dict[str, Any]]) -> tuple[list[list[Any
     return rows, warnings
 
 
+SEGMENTS_CACHE_PATH = PLUGIN_ROOT / "data" / "store_segments.json"
+
+
+def _load_groups_snapshot() -> dict[str, Any]:
+    """可选读取「门店与用户分群（m-hero-groups）」快照并缓存分群与旧店编码映射。"""
+    export_file = os.getenv("MHERO_GROUPS_EXPORT_PATH", "").strip()
+    if export_file:
+        path = Path(export_file).expanduser()
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("stores"), list):
+                    return data
+            except Exception:  # noqa: BLE001
+                pass
+    url = os.getenv("MHERO_GROUPS_URL", "").strip().rstrip("/")
+    if url:
+        endpoint = url if url.endswith("/api/v1/export") else f"{url}/api/v1/export"
+        token = os.getenv("MHERO_GROUPS_TOKEN", "").strip()
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            resp = requests.get(endpoint, headers=headers, timeout=8)
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict) and isinstance(data.get("stores"), list):
+                return data
+        except Exception:  # noqa: BLE001
+            pass
+    return {}
+
+
+def _write_segments_cache(groups_snap: dict[str, Any]) -> None:
+    if not groups_snap:
+        return
+    store_segments: dict[str, list[str]] = {}
+    for s in groups_snap.get("stores") or []:
+        if isinstance(s, dict) and s.get("code"):
+            store_segments[str(s["code"]).strip()] = list(s.get("segments") or [])
+    code_aliases: dict[str, str] = {}
+    for rec in (groups_snap.get("store_mappings") or {}).values():
+        if isinstance(rec, dict) and rec.get("status") == "mapped":
+            rc = str(rec.get("raw_code") or "").strip().upper()
+            tc = str(rec.get("target_code") or "").strip().upper()
+            if rc and tc and rc != tc and rc not in code_aliases:
+                code_aliases[rc] = tc
+    SEGMENTS_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(SEGMENTS_CACHE_PATH, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "synced_at": str(groups_snap.get("synced_at") or beijing_strftime("%Y-%m-%d %H:%M:%S")),
+                "segments": groups_snap.get("segments") or [],
+                "store_segments": store_segments,
+                "store_code_aliases": code_aliases,
+            },
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
+
+
 def sync_contacts_from_bitable(*, backup: bool = True, legacy_bitable: bool = False) -> dict:
     """从「猛士联络人」同步联系人到 list.xlsx。
 
@@ -422,6 +482,7 @@ def sync_contacts_from_bitable(*, backup: bool = True, legacy_bitable: bool = Fa
         raise RuntimeError("猛士联络人未返回有效门店记录（店代码为空）")
 
     backup_path = write_list_xlsx(rows, backup=backup)
+    _write_segments_cache(_load_groups_snapshot())
     for label in missing_managers:
         print(f"[contacts-sync] 无售后负责人，门店消息将跳过: {label}")
     result = {
