@@ -127,3 +127,45 @@ def test_slot1_numbered_and_legacy_not_mixed_and_dup_merge():
     slots = bs._dedupe_manager_slots(bs._manager_slots(fields))
     people = [p for p in slots if p]
     assert people == [{"name": "新经理", "phone": "13800000000", "open_id": "ou_new"}]
+
+
+def test_sync_from_mhero_contacts_export(tmp_path, monkeypatch):
+    import json
+
+    exp = tmp_path / "contacts.json"
+    exp.write_text(json.dumps({
+        "source": "m-hero-contacts",
+        "stores": [
+            {
+                "code": "MSCHUB002",
+                "name": "武汉光谷用户中心",
+                "region": "华中1区",
+                "province": "湖北省",
+                "city": "武汉市",
+                "district": "江夏区",
+                "status": "active",
+                "supervisor": {"name": "许三林", "phone": "18100001111", "open_id": "ou_sup"},
+                "service_managers": [
+                    {"name": "金铃伟", "phone": "13500002222", "open_id": "ou_m1"},
+                    {"name": "陈二", "phone": "13800003333", "open_id": "ou_m2"},
+                ],
+            },
+            {"code": "RET01", "name": "已退网", "region": "华北区", "status": "retired"},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    monkeypatch.delenv("MHERO_CONTACTS_URL", raising=False)
+    monkeypatch.setenv("MHERO_CONTACTS_EXPORT_PATH", str(exp))
+    monkeypatch.setattr(bitable_sync, "LIST_XLSX_PATH", tmp_path / "list.xlsx")
+    monkeypatch.setattr(bitable_sync, "SYNC_STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(bitable_sync, "fetch_bitable_records", lambda: (_ for _ in ()).throw(AssertionError("should not hit bitable")))
+
+    res = bitable_sync.sync_contacts_from_bitable(backup=False)
+    assert res["source"] == "m-hero-contacts"
+    assert res["store_count"] == 1
+    wb = openpyxl.load_workbook(tmp_path / "list.xlsx", data_only=True)
+    row = list(next(wb.active.iter_rows(min_row=2, max_row=2, values_only=True)))
+    assert row[1] == "MSCHUB002"
+    assert row[2] == "华中区"
+    assert row[7:10] == ["金铃伟", "13500002222", "ou_m1"]
+    assert row[13:16] == ["陈二", "13800003333", "ou_m2"]

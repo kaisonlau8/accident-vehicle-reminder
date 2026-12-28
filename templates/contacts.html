@@ -10,9 +10,9 @@
 {% endif %}
 
 <div class="card">
-  <h2>从飞书多维表格同步</h2>
+  <h2>从「猛士联络人」同步</h2>
   <p style="color:var(--gray); margin-bottom:12px;">
-    店代码、区域、督导、门店售后业务负责人以飞书多维表格「参与考核特约店清单」为准。
+    店代码、区域、督导、门店售后业务负责人以「猛士联络人」为准。
     可手动同步，系统也会在每天 00:00（北京时间）自动同步一次。
   </p>
   {% if sync_state.synced_at %}
@@ -21,7 +21,7 @@
     {% if sync_state.backup %}（备份 {{ sync_state.backup }}）{% endif %}
   </p>
   {% endif %}
-  <form method="post" action="/contacts/sync-bitable" data-antd-loading="正在从飞书同步联系人…">
+  <form method="post" action="/contacts/sync-bitable" data-antd-loading="正在从猛士联络人同步联系人…">
     <button type="submit" class="btn btn-primary">立即同步</button>
   </form>
 </div>

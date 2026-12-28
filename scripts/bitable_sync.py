@@ -1,4 +1,4 @@
-"""从飞书多维表格同步门店/督导联系人到 list.xlsx。"""
+"""从「猛士联络人」同步门店/督导联系人到 list.xlsx（兼容旧多维表格）。"""
 
 from __future__ import annotations
 
@@ -286,32 +286,153 @@ def load_sync_state() -> dict:
         return {}
 
 
+_HUAZHONG_ALIASES = frozenset({
+    "华中1区", "华中2区", "华中一区", "华中二区",
+    "华中1", "华中2", "华中一", "华中二",
+})
+
+
+def _normalize_region(value: Any) -> str:
+    raw = _field_text(value)
+    if "".join(raw.split()) in _HUAZHONG_ALIASES:
+        return "华中区"
+    return raw
+
+
+def _contacts_config() -> tuple[str, str, str]:
+    url = os.getenv("MHERO_CONTACTS_URL", "").strip().rstrip("/")
+    token = os.getenv("MHERO_CONTACTS_TOKEN", "").strip()
+    export_file = os.getenv("MHERO_CONTACTS_EXPORT_PATH", "").strip()
+    return url, token, export_file
+
+
+def _fetch_contacts_payload() -> dict[str, Any]:
+    url, token, export_file = _contacts_config()
+    http_err: Exception | None = None
+    if url:
+        headers = {"X-MHero-Token": token} if token else {}
+        endpoint = url if url.endswith("/api/v1/directory") else f"{url}/api/v1/directory"
+        try:
+            resp = requests.get(endpoint, headers=headers, timeout=15)
+            resp.raise_for_status()
+            payload = resp.json()
+            if isinstance(payload, dict) and isinstance(payload.get("stores"), list):
+                return payload
+            raise RuntimeError("猛士联络人接口返回格式异常")
+        except Exception as exc:  # noqa: BLE001
+            http_err = exc
+    if export_file:
+        path = Path(export_file)
+        if path.exists():
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict) and isinstance(payload.get("stores"), list):
+                return payload
+            raise RuntimeError(f"猛士联络人导出文件格式异常: {path}")
+        if http_err is None:
+            raise RuntimeError(f"猛士联络人导出文件不存在: {path}")
+    if http_err is not None:
+        raise RuntimeError(f"从猛士联络人拉取联系人失败: {http_err}") from http_err
+    raise RuntimeError("未配置 MHERO_CONTACTS_URL 或 MHERO_CONTACTS_EXPORT_PATH")
+
+
+def contacts_stores_to_rows(stores: list[dict[str, Any]]) -> tuple[list[list[Any]], list[str]]:
+    rows: list[list[Any]] = []
+    warnings: list[str] = []
+    idx = 0
+    for raw in stores:
+        if not isinstance(raw, dict):
+            continue
+        if str(raw.get("status") or "active").strip().lower() == "retired":
+            continue
+        code = _field_text(raw.get("code"))
+        if not code:
+            continue
+        idx += 1
+        name = _field_text(raw.get("name"))
+        sup = raw.get("supervisor") if isinstance(raw.get("supervisor"), dict) else {}
+        raw_mgrs = raw.get("service_managers")
+        if not isinstance(raw_mgrs, list):
+            single = raw.get("service_manager")
+            raw_mgrs = [single] if isinstance(single, dict) else []
+        managers = []
+        for m in raw_mgrs[:MANAGER_SLOT_COUNT]:
+            if not isinstance(m, dict):
+                continue
+            person = {
+                "name": _field_text(m.get("name")),
+                "phone": _normalize_phone(m.get("phone")),
+                "open_id": _field_text(m.get("open_id")),
+            }
+            if person["name"] or person["phone"] or person["open_id"]:
+                managers.append(person)
+        if not managers:
+            warnings.append(f"{code} {name}".strip())
+        primary = managers[0] if managers else {}
+        row = [
+            str(idx),
+            code,
+            _normalize_region(raw.get("region")),
+            name,
+            _field_text(sup.get("name")),
+            _normalize_phone(sup.get("phone")),
+            _field_text(sup.get("open_id")),
+            primary.get("name", ""),
+            primary.get("phone", ""),
+            primary.get("open_id", ""),
+            _field_text(raw.get("province")),
+            _field_text(raw.get("city")),
+            _field_text(raw.get("district")),
+        ]
+        for slot_idx in range(1, MANAGER_SLOT_COUNT):
+            person = managers[slot_idx] if slot_idx < len(managers) else {}
+            row.extend([
+                person.get("name", ""),
+                person.get("phone", ""),
+                person.get("open_id", ""),
+            ])
+        rows.append(row)
+    return rows, warnings
+
+
 def sync_contacts_from_bitable(*, backup: bool = True) -> dict:
-    """从飞书多维表格同步联系人到 list.xlsx。"""
-    records = fetch_bitable_records()
-    rows, missing_managers = records_to_rows(records)
+    """从「猛士联络人」同步联系人到 list.xlsx（未配置时兼容旧多维表格）。"""
+    url, _, export_file = _contacts_config()
+    if url or export_file:
+        payload = _fetch_contacts_payload()
+        raw_stores = payload.get("stores") or []
+        rows, missing_managers = contacts_stores_to_rows(raw_stores)
+        record_count = len(raw_stores)
+        source = "m-hero-contacts"
+    else:
+        records = fetch_bitable_records()
+        rows, missing_managers = records_to_rows(records)
+        record_count = len(records)
+        source = "bitable"
     if not rows:
-        raise RuntimeError("多维表格未返回有效门店记录（店代码为空）")
+        raise RuntimeError("猛士联络人未返回有效门店记录（店代码为空）")
 
     backup_path = write_list_xlsx(rows, backup=backup)
     for label in missing_managers:
-        print(f"[bitable-sync] 无售后负责人，门店消息将跳过: {label}")
+        print(f"[contacts-sync] 无售后负责人，门店消息将跳过: {label}")
     result = {
         "ok": True,
         "synced_at": beijing_strftime("%Y-%m-%d %H:%M:%S"),
-        "record_count": len(records),
+        "record_count": record_count,
         "store_count": len(rows),
         "missing_manager_count": len(missing_managers),
         "backup": str(backup_path.name) if backup_path else "",
-        "source": "bitable",
+        "source": source,
     }
     _save_sync_state(result)
     print(
-        f"[bitable-sync] 同步完成: 拉取 {result['record_count']} 条，"
+        f"[contacts-sync] 来源={source} 同步完成: 拉取 {result['record_count']} 条，"
         f"写入门店 {result['store_count']} 家"
         + (f"，备份 {result['backup']}" if result["backup"] else "")
     )
     return result
+
+
+sync_contacts_from_contacts = sync_contacts_from_bitable
 
 
 if __name__ == "__main__":
