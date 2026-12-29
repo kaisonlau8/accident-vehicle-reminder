@@ -13,14 +13,13 @@
 <div class="grid data-stats">
   <div class="stat"><div class="num">{{ snap_info.total }}</div><div class="label">总记录</div></div>
   <div class="stat"><div class="num">{{ snap_info.active }}</div><div class="label">在修事故车</div></div>
-  <div class="stat"><div class="num">{{ snap_info.overdue }}</div><div class="label">≥7天超期</div></div>
+  <div class="stat"><div class="num">{{ snap_info.overdue }}</div><div class="label">≥{{ min_threshold | default(7) }}天超期</div></div>
   <div class="stat"><div class="num">{{ snap_info.regions }}</div><div class="label">区域</div></div>
   <div class="stat"><div class="num">{{ snap_info.stores }}</div><div class="label">门店</div></div>
 </div>
 
 <div class="card">
-  <h2>超期车辆列表（按天数排序）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">数据日期: {{ snap_info.date }}</p>
+  <h2>超期车辆列表 {% if snap_info.date %}<span class="badge badge-blue">{{ snap_info.date }}</span>{% endif %}</h2>
   <div class="table-scroll" role="region" aria-label="超期车辆列表（可横向滚动）" tabindex="0"><table data-ds-primary>
     <thead>
       <tr>

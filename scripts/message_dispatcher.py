@@ -636,11 +636,14 @@ def dispatch_alerts(
 
             raw_role = str(target.get("role") or "store").strip()
             t_role = "national" if raw_role == "custom" else raw_role
+            from rule_engine import resolve_person_name
+
+            r_name = resolve_person_name(open_id=open_id, phone=phone, name=target.get("name") or "") or ("测试接收人" if test_mode else "")
             with heroclaw_context(
                 system_id="accident",
                 scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
                 rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
-                recipient_name=target.get("name") or "",
+                recipient_name=r_name,
                 recipient_role=t_role,
                 region=alert.get("region") or "",
                 store_code=alert.get("store_code") or "",
@@ -685,6 +688,7 @@ def dispatch_alerts(
             log_entry = {
                 "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
                 "rule": 1, "vin": vin, "phone": phone, "open_id": open_id,
+                "recipient_name": r_name,
                 "level": alert.get("level", {}).get("label", ""),
                 "status": "sent" if success else "failed",
             }
@@ -717,15 +721,29 @@ def dispatch_alerts(
                     if sup_oid in desired_open_ids_by_vin[vin]:
                         continue
                     desired_open_ids_by_vin[vin].add(sup_oid)
-                    sup_guid, sup_action, sup_err = _upsert_for_recipient(
-                        vin=vin,
-                        alert=alert,
-                        open_id=sup_oid,
-                        role="supervisor",
-                        summary=summary_sup,
-                        description=desc_sup,
-                        due_date=sup_due_date,
-                    )
+                    from rule_engine import resolve_person_name
+
+                    sup_name = resolve_person_name(open_id=sup_oid, phone=sup_phone, name=sup.get("name") or "")
+                    with heroclaw_context(
+                        system_id="accident",
+                        scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
+                        rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
+                        recipient_name=sup_name,
+                        recipient_role="supervisor",
+                        region=alert.get("region") or "",
+                        store_code=alert.get("store_code") or "",
+                        store_name=alert.get("store_name") or "",
+                        biz_key=vin,
+                    ):
+                        sup_guid, sup_action, sup_err = _upsert_for_recipient(
+                            vin=vin,
+                            alert=alert,
+                            open_id=sup_oid,
+                            role="supervisor",
+                            summary=summary_sup,
+                            description=desc_sup,
+                            due_date=sup_due_date,
+                        )
                     sup_log = {
                         "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
                         "rule": 1,
@@ -733,6 +751,7 @@ def dispatch_alerts(
                         "vin": vin,
                         "phone": sup_phone,
                         "open_id": sup_oid,
+                        "recipient_name": sup_name,
                         "level": alert.get("level", {}).get("label", ""),
                         "status": "ok" if sup_guid else "skipped",
                     }
@@ -921,12 +940,16 @@ def dispatch_store_reports(
                 total_failed += 1
                 continue
 
+            from rule_engine import resolve_person_name
+
+            r_name = resolve_person_name(open_id=open_id, phone=phone, name=target.get("name") or "") or ("测试接收人" if test_mode else "")
+            t_role = str(target.get("role") or "store").strip() or "store"
             with heroclaw_context(
                 system_id="accident",
                 scene=(s_rule["name"] if s_rule else "门店每日在修事故车汇总"),
                 rule_id=(s_rule["id"] if s_rule else "accident_store_daily"),
-                recipient_name=target.get("name") or "",
-                recipient_role="store",
+                recipient_name=r_name,
+                recipient_role=("national" if t_role == "custom" else t_role),
                 region=report.get("region") or "",
                 store_code=store_code,
                 store_name=report.get("store_name") or "",
@@ -959,6 +982,7 @@ def dispatch_store_reports(
             log_entry = {
                 "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
                 "rule": 3, "store_code": store_code, "phone": phone, "open_id": open_id,
+                "recipient_name": r_name,
                 "status": "sent" if sent else "failed",
                 "excel_sent": result2 is not None,
             }
@@ -1043,12 +1067,16 @@ def dispatch_region_reports(
                 total_failed += 1
                 continue
 
+            from rule_engine import resolve_person_name
+
+            r_name = resolve_person_name(open_id=open_id, phone=phone, name=target.get("name") or "") or ("测试接收人" if test_mode else "")
+            t_role = str(target.get("role") or "supervisor").strip() or "supervisor"
             with heroclaw_context(
                 system_id="accident",
                 scene=(rn_rule["name"] if rn_rule else "区域事故车日报"),
                 rule_id=(rn_rule["id"] if rn_rule else "accident_region_daily"),
-                recipient_name=target.get("name") or "",
-                recipient_role="supervisor",
+                recipient_name=r_name,
+                recipient_role=("national" if t_role == "custom" else t_role),
                 region=region_name,
                 biz_key=f"region-daily:{region_name}:{report.get('snapshot_date', '')}",
             ):
@@ -1079,6 +1107,7 @@ def dispatch_region_reports(
             log_entry = {
                 "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
                 "rule": 4, "region": region_name, "phone": phone, "open_id": open_id,
+                "recipient_name": r_name,
                 "status": "sent" if sent else "failed",
                 "excel_sent": result2 is not None,
             }
@@ -1157,12 +1186,16 @@ def dispatch_national_report(
             total_failed += 1
             continue
 
+        from rule_engine import resolve_person_name
+
+        r_name = resolve_person_name(open_id=open_id, phone=phone, name=target.get("name") or "") or ("测试接收人" if test_mode else "")
+        t_role = str(target.get("role") or "national").strip() or "national"
         with heroclaw_context(
             system_id="accident",
             scene=(rn_rule["name"] if rn_rule else "全国事故车日报"),
             rule_id=(rn_rule["id"] if rn_rule else "accident_region_daily"),
-            recipient_name=target.get("name") or "",
-            recipient_role="national",
+            recipient_name=r_name,
+            recipient_role=("national" if t_role == "custom" else t_role),
             region="全国",
             biz_key=f"national-daily:{national_data.get('snapshot_date', '')}",
         ):
@@ -1193,6 +1226,7 @@ def dispatch_national_report(
         log_entry = {
             "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
             "rule": 5, "phone": phone, "open_id": open_id,
+            "recipient_name": r_name,
             "status": "sent" if sent else "failed",
             "excel_sent": result2 is not None,
         }

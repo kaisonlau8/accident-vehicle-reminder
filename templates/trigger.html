@@ -42,7 +42,6 @@ setInterval(function() {
 
 <div class="card">
   <h2>更新维修工单数据</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">获取最新事故维修工单并刷新本地评估数据。</p>
   <button type="button" class="btn btn-primary"
     data-antd-post="/api/crawl"
     data-antd-loading="正在更新数据…"
@@ -84,7 +83,6 @@ setInterval(function() {
 
 <div class="card">
   <h2>执行 10:00 任务（测试模式）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">仅发送至指定测试手机号。</p>
   <div class="form-row" style="flex-wrap:wrap;">
     <div class="form-group">
       <label>测试手机号</label>
@@ -105,7 +103,6 @@ setInterval(function() {
 
 <div class="card">
   <h2>执行正式任务</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">按当前规则向对应收件人发送提醒与报表。</p>
   <div style="display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;">
     <label class="checkbox"><input type="checkbox" id="skip-crawl-formal"> 使用最新数据</label>
     <button type="button" class="btn btn-primary"

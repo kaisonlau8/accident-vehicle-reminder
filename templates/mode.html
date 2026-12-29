@@ -37,7 +37,6 @@
 
 <div class="card">
   <h2>定时等候模式</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">每日 10:00 推送超期提醒与门店/区域报表，17:00 推送全量汇总报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在启动定时等候…">
     <input type="hidden" name="action" value="scheduled">
     <div class="form-row">
@@ -53,7 +52,6 @@
 
 <div class="card">
   <h2>测试模式（立即执行）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">向指定测试手机号发送完整提醒与报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在执行测试…">
     <input type="hidden" name="action" value="test">
     <div class="form-row">
@@ -73,7 +71,6 @@
 
 <div class="card">
   <h2>正式模式 — 10:00 任务（立即执行）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">同步数据并推送超期提醒及门店、区域报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在执行 10:00 任务…">
     <input type="hidden" name="action" value="morning">
     <div class="form-row">
@@ -89,7 +86,6 @@
 
 <div class="card">
   <h2>正式模式 — 17:00 报表（立即执行）</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">同步数据并推送门店、区域及全国汇总报表。</p>
   <form method="post" action="/mode" data-antd-loading="正在执行 17:00 报表…">
     <input type="hidden" name="action" value="evening">
     <div class="form-row">

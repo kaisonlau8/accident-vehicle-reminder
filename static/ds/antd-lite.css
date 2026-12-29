@@ -3017,7 +3017,27 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   border: 1px solid var(--color-border-button-default);
   box-shadow: var(--shadow-lg);
 }
-.ant-modal-content { border-radius: var(--radius-2-5xl); overflow: hidden; }
+html.ds-modal-open,
+body.ds-modal-open,
+html:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .mc-modal-backdrop:not([hidden])),
+body:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .mc-modal-backdrop:not([hidden])) {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+.ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  border-radius: var(--radius-2-5xl);
+  overflow: hidden;
+}
+.ant-modal-content > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
 .ant-modal-header {
   display: flex;
   align-items: center;
@@ -3025,6 +3045,7 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   gap: 12px;
   padding: 16px 24px;
   border-bottom: 1px solid var(--color-separator-border);
+  flex-shrink: 0;
 }
 .ant-modal-title {
   margin: 0;
@@ -3034,6 +3055,11 @@ button.ant-btn:active:not(:disabled):not([disabled]),
 }
 .ant-modal-body {
   padding: 24px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   font: var(--type-body);
   line-height: 1.6;
 }
@@ -3044,6 +3070,7 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   gap: 10px;
   padding: 16px 24px;
   border-top: 1px solid var(--color-separator-border);
+  flex-shrink: 0;
 }
 .ant-modal.is-open { opacity: 1; transform: none; }
 /* 兼容原生 Ant Design 5.x React 弹窗/抽屉（.ant-modal-root / .ant-drawer-open 由自身挂载与关键帧控制显隐，不使用 .is-open） */

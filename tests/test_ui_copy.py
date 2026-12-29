@@ -34,8 +34,24 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
         web_console,
         "_load_recent_logs",
         lambda n=10: [
-            {"ts": "2026-12-29 10:00:00", "rule": 1, "vin": "LDP91700001", "phone": "138****0001", "status": "sent"}
+            {"ts": "2026-12-29 10:00:00", "rule": 1, "vin": "LDP91700001", "phone": "13800000001", "open_id": "ou_mgr_demo", "status": "sent"}
         ],
+    )
+    monkeypatch.setattr(
+        web_console,
+        "load_stores_config",
+        lambda: {
+            "stores": {
+                "S001": {
+                    "name": "武汉交付中心",
+                    "region": "华中",
+                    "supervisor": {"name": "张督导", "open_id": "ou_sup_demo"},
+                    "service_manager": {"name": "李经理", "phone": "13800000001", "open_id": "ou_mgr_demo"},
+                }
+            },
+            "regions": {},
+            "national_recipients": {"王总": {"phone": "13900000001", "open_id": "ou_nat_demo"}},
+        },
     )
 
     client = web_console.app.test_client()
@@ -63,6 +79,8 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
         "定时等候模式运行中",
         "scheduler-status-card",
         "由系统定时任务统一调度",
+        "<th>手机号</th>",
+        "13800000001",
         "▼",
         "▾",
     ):
@@ -71,6 +89,8 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     assert "定时等候模式运行中" not in dash_html
     assert "工单数据状态" in dash_visible or "更新于" in dash_visible
     assert "清理缓存" in dash_visible
+    assert "<th>接收人</th>" in dash_visible
+    assert "李经理" in dash_visible
     assert "已发送" in dash_visible
 
     r_rules = client.get("/rules")
@@ -85,7 +105,7 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     notif_visible = notif_html.split("<body", 1)[1].split("<script>", 1)[0]
     for forbidden in ("Rule 1", "card+file", "current_stage", "→", "daily @", "▼", "▾", "SQLite", "JSON", "open_id", "（系统自动同步）"):
         assert forbidden not in notif_visible
-    assert "超期分级阈值与运行说明" in notif_visible
+    assert "超期分级阈值" in notif_visible
     assert "每日 10:00" in notif_visible
     assert "已作废" in notif_visible
     assert "管理门店联系人与全国收件人" in notif_visible
@@ -198,10 +218,16 @@ def test_contacts_page_removes_manual_sync_controls(monkeypatch):
         "/contacts/sync",
         "/contacts/upload",
         "（系统自动同步）",
+        "接收区域及全国汇总报表",
+        "<th>手机号</th>",
+        "onsubmit=\"return confirm",
         "▼",
         "▾",
     ):
         assert forbidden not in visible
+    assert 'id="btn-nat-add"' in visible
+    assert 'id="nat-modal"' in visible
+    assert 'id="nat-delete-modal"' in visible
     assert client.post("/contacts/sync-bitable").status_code == 404
     assert client.post("/contacts/sync").status_code == 404
     assert client.post("/contacts/upload").status_code == 404
@@ -232,7 +258,7 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
     assert page.status_code == 200
     html = page.get_data(as_text=True)
     assert "通知管理" in html
-    assert "超期分级阈值与运行说明" in html
+    assert "超期分级阈值" in html
     assert 'id="hc-extra-top-slot"' in html
     assert html.count('id="acc-thresholds-card"') == 1
     assert 'href="/notifications"' in html
@@ -534,4 +560,128 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
     data_5d = client.get("/data").get_data(as_text=True)
     assert "LDP91700005DAY001" in data_5d
     assert "5天超期" in data_5d
+
+
+def test_national_recipients_crud_and_heroclaw_recipient_name_resolution(tmp_path: Path, monkeypatch):
+    """验证全国收件人 CRUD（含目录姓名直选、编辑改名、删除、前端无手机号）与 HeroClaw 真实姓名透传。"""
+    import json as _json
+    import urllib.request as _urlreq
+    import feishu_client as _fc
+    import message_dispatcher as _md
+    import rule_engine as _re
+
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "stores.json").write_text(
+        _json.dumps({"version": "1", "stores": {}, "regions": {}, "national_recipients": {}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_re, "CONFIG_DIR", cfg_dir)
+    monkeypatch.setattr(web_console, "CONFIG_DIR", cfg_dir)
+
+    sample_stores_cfg = {
+        "stores": {
+            "S01": {
+                "name": "武汉光谷用户中心",
+                "region": "华中区",
+                "supervisor": {"name": "张督导", "phone": "13800000009", "open_id": "ou_sup_01"},
+                "service_manager": {"name": "李经理", "phone": "13800000001", "open_id": "ou_mgr_01"},
+            }
+        },
+        "regions": {"华中": {"name": "华中区", "supervisor": {"name": "张督导", "phone": "13800000009", "open_id": "ou_sup_01"}}},
+    }
+    monkeypatch.setattr(
+        _re,
+        "load_stores_config",
+        lambda: {**sample_stores_cfg, "national_recipients": _re._load_national_recipients()},
+    )
+    monkeypatch.setattr(
+        web_console,
+        "load_stores_config",
+        lambda: {**sample_stores_cfg, "national_recipients": _re._load_national_recipients()},
+    )
+    monkeypatch.setattr(_fc, "resolve_phone_to_open_id", lambda ph: f"ou_ext_{ph[-4:]}")
+
+    client = web_console.app.test_client()
+
+    # 1) GET /api/contacts/national 返回员工目录且绝不泄露明文手机号
+    r0 = client.get("/api/contacts/national")
+    assert r0.status_code == 200
+    d0 = r0.get_json()
+    assert d0["ok"] is True
+    assert d0["items"] == []
+    assert any(s["name"] == "张督导" and s["open_id"] == "ou_sup_01" for s in d0["staff_options"])
+    assert all("phone" not in s for s in d0["staff_options"])
+
+    # 2) 从员工目录按姓名 + open_id 直选新增（无需填手机号）
+    r_add = client.post("/api/contacts/national", json={"name": "张督导", "open_id": "ou_sup_01"})
+    assert r_add.status_code == 200
+    items1 = r_add.get_json()["items"]
+    assert len(items1) == 1
+    assert items1[0]["name"] == "张督导"
+    assert items1[0]["resolved"] is True
+    assert "phone" not in items1[0]
+
+    # 3) 新增外部人员（姓名 + 手机号）并编辑改名，验证页面主表不显示手机号
+    r_ext = client.post("/api/contacts/national", json={"name": "王总", "phone": "13900001234"})
+    assert r_ext.status_code == 200
+    r_edit = client.post("/api/contacts/national", json={"orig_key": "王总", "name": "王总（运营）"})
+    assert r_edit.status_code == 200
+    names_after_edit = [x["name"] for x in r_edit.get_json()["items"]]
+    assert "王总（运营）" in names_after_edit and "王总" not in names_after_edit
+
+    contacts_html = client.get("/contacts").get_data(as_text=True)
+    assert "王总（运营）" in contacts_html
+    assert "13900001234" not in contacts_html
+
+    # 4) 删除全国收件人
+    r_del = client.post("/api/contacts/national/delete", json={"key": "王总（运营）"})
+    assert r_del.status_code == 200
+    assert [x["name"] for x in r_del.get_json()["items"]] == ["张督导"]
+
+    # 5) 验证即使目标仅含 open_id（name 为空），HeroClaw 也能自动解析真实 recipient_name（非空且非「指定接收人」）
+    hc_calls = []
+
+    class _Resp:
+        status = 200
+
+        def __init__(self, d):
+            self._b = _json.dumps(d).encode("utf-8")
+
+        def read(self):
+            return self._b
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=20.0):
+        body = _json.loads(req.data.decode("utf-8")) if req.data else {}
+        hc_calls.append((req.full_url, body))
+        return _Resp({"ok": True, "notify_ok": True, "notify_result": {"message_id": "om_hc_1"}})
+
+    monkeypatch.setenv("MHERO_HEROCLAW_URL", "http://127.0.0.1:9017")
+    monkeypatch.setattr(_urlreq, "urlopen", fake_urlopen)
+    monkeypatch.setattr(_md, "NOTIFY_RULES_PATH", tmp_path / "no_custom_rules.json")
+    monkeypatch.setattr(_md, "FOLLOWUP_DIR", tmp_path / "fup_name")
+    monkeypatch.setattr(_md.time, "sleep", lambda *_: None)
+
+    _md.dispatch_national_report(
+        {
+            "snapshot_date": "2026-12-29",
+            "total_vehicles": 3,
+            "count_7d": 1,
+            "count_10d": 0,
+            "count_14d": 0,
+            "regions": [],
+            "recipient_phones": [{"open_id": "ou_sup_01", "role": "national"}],
+        },
+        "",
+    )
+    send_bodies = [b for u, b in hc_calls if u.endswith("/api/v1/notify/send")]
+    assert len(send_bodies) == 1
+    assert send_bodies[0]["recipient_name"] == "张督导"
+    assert send_bodies[0]["recipient_role"] == "national"
 

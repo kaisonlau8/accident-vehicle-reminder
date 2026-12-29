@@ -772,6 +772,8 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
     test_app.add_url_rule("/rules/todo-settings", "rules_todo_settings", web_console.rules_todo_settings, methods=["POST"])
     test_app.add_url_rule("/api/todo-settings", "api_todo_settings", web_console.api_todo_settings, methods=["GET", "POST"])
     test_app.add_url_rule("/api/accident/thresholds", "api_accident_thresholds", web_console.api_accident_thresholds, methods=["GET", "POST"])
+    test_app.add_url_rule("/api/contacts/national", "api_contacts_national", web_console.api_contacts_national, methods=["GET", "POST"])
+    test_app.add_url_rule("/api/contacts/national/delete", "api_contacts_national_delete", web_console.api_contacts_national_delete, methods=["POST"])
     if web_console._accident_notify_store is not None:
         from flask import render_template as _rt
         from mhero_auth.notify_ui import register_flask_notify_routes as _reg_notify
@@ -818,13 +820,15 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
         r_u_notif = client.get("/notifications", headers=u_hdr)
         assert r_u_notif.status_code == 200
         html_u = r_u_notif.get_data(as_text=True)
-        assert "仅管理员可修改分级阈值" in html_u
+        assert 'id="acc-th-meta">只读<' in html_u
         assert 'id="acc-th-save"' not in html_u
 
         assert client.post("/api/todo-settings", json={"todo_for_supervisor": True}, headers=u_hdr).status_code == 403
         assert client.post("/rules/todo-settings", data={"todo_for_supervisor": "1"}, headers=u_hdr).status_code == 403
         assert client.post("/rules/edit/1", data={"name": "hack"}, headers=u_hdr).status_code == 403
         assert client.post("/api/accident/thresholds", json={"thresholds": [5, 9, 13]}, headers=u_hdr).status_code == 403
+        assert client.post("/api/contacts/national", json={"name": "x", "open_id": "ou_1"}, headers=u_hdr).status_code == 403
+        assert client.post("/api/contacts/national/delete", json={"key": "x"}, headers=u_hdr).status_code == 403
         assert client.post("/api/notifications/rules", json={"id": "accident_overdue_alert", "name": "x"}, headers=u_hdr).status_code == 403
 
         # admin 角色：可写 /api/todo-settings、/rules/todo-settings 与 /api/accident/thresholds，且双向同步

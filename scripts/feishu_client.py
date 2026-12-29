@@ -161,6 +161,21 @@ def resolve_phone_to_open_id(phone: str) -> str | None:
     return open_id
 # ── 消息发送 ────────────────────────────────────────────────
 
+def _resolved_recipient_name(open_id: str, meta: dict) -> str:
+    raw = str(meta.get("recipient_name") or "").strip()
+    if raw and raw not in ("指定接收人", "原待办接收人", "测试接收人", "控制台测试接收人", "TEST"):
+        return raw
+    try:
+        from rule_engine import resolve_person_name
+
+        found = resolve_person_name(open_id=open_id, name=raw)
+        if found:
+            return found
+    except Exception:  # noqa: BLE001
+        pass
+    return raw
+
+
 def send_text_message(open_id: str, text: str) -> dict | None:
     """发送文本消息给个人。"""
     if HeroClawClient is not None and is_heroclaw_enabled():
@@ -171,7 +186,7 @@ def send_text_message(open_id: str, text: str) -> dict | None:
                 text,
                 scene=str(meta.get("scene") or "事故车跟进提醒"),
                 rule_id=str(meta.get("rule_id") or ""),
-                recipient_name=str(meta.get("recipient_name") or ""),
+                recipient_name=_resolved_recipient_name(open_id, meta),
                 recipient_role=str(meta.get("recipient_role") or ""),
                 region=str(meta.get("region") or ""),
                 store_code=str(meta.get("store_code") or ""),
@@ -195,7 +210,7 @@ def send_card_message(open_id: str, card: dict) -> dict | None:
                 card,
                 scene=str(meta.get("scene") or "事故车超期提醒"),
                 rule_id=str(meta.get("rule_id") or ""),
-                recipient_name=str(meta.get("recipient_name") or ""),
+                recipient_name=_resolved_recipient_name(open_id, meta),
                 recipient_role=str(meta.get("recipient_role") or ""),
                 region=str(meta.get("region") or ""),
                 store_code=str(meta.get("store_code") or ""),
@@ -219,7 +234,7 @@ def send_file_message(open_id: str, file_path: str) -> dict | None:
                 file_path,
                 scene=str(meta.get("scene") or "事故车日报附件"),
                 rule_id=str(meta.get("rule_id") or ""),
-                recipient_name=str(meta.get("recipient_name") or ""),
+                recipient_name=_resolved_recipient_name(open_id, meta),
                 recipient_role=str(meta.get("recipient_role") or ""),
                 region=str(meta.get("region") or ""),
                 store_code=str(meta.get("store_code") or ""),
@@ -289,11 +304,6 @@ def _upload_file(file_path: str) -> str | None:
         return None
 # ── Card 模板 ───────────────────────────────────────────────
 
-def build_store_report_card(store_name: str, data: dict) -> dict:
-    """构建门店每日报表卡片。"""
-
-    # ── 前置：告警卡片构建函数 ──────────────────────────────
-
 LEVEL_HEADER_TEMPLATE = {
     "yellow": "turquoise",
     "orange": "orange",
@@ -341,7 +351,7 @@ def build_alert_card(alert: dict) -> dict:
             {"tag": "hr"},
             {
                 "tag": "div",
-                "text": {"tag": "lark_md", "content": f"请尽快推进维修！{reminder_note}"}
+                "text": {"tag": "lark_md", "content": f"请及时跟进维修进度，完工后待办将自动结案。{reminder_note}"}
             },
         ],
     }

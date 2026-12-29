@@ -50,12 +50,14 @@ from report_generator import (  # noqa: E402
 )
 from rule_engine import (  # noqa: E402
     DEFAULT_OVERDUE_THRESHOLDS,
+    build_staff_directory,
     evaluate_rules,
     get_overdue_levels,
     load_overdue_thresholds_meta,
     load_rules_config,
     load_stores_config,
     load_todo_config,
+    resolve_person_name,
     save_overdue_thresholds,
     save_todo_config,
     sync_rules_json_from_notify_rules,
@@ -466,7 +468,21 @@ def _format_rule_recipients(rule: dict, stores_config: dict) -> str:
 def dashboard():
     snapshot = _find_latest_snapshot()
     alert_history = _load_alert_history()
-    recent_logs = _load_recent_logs(10)
+    raw_logs = _load_recent_logs(10)
+    stores_config = load_stores_config() if raw_logs else None
+    recent_logs = []
+    for log in raw_logs:
+        item = dict(log)
+        item["recipient_name"] = (
+            resolve_person_name(
+                open_id=str(item.get("open_id") or ""),
+                phone=str(item.get("phone") or ""),
+                name=str(item.get("recipient_name") or ""),
+                stores_config=stores_config,
+            )
+            or "外部接收人"
+        )
+        recent_logs.append(item)
     hub_info = get_hub_status()
 
     snap_info = {}
@@ -746,7 +762,13 @@ def data_page():
     }
 
     alert_history = _load_alert_history()
-    return render_template("data.html", snap_info=snap_info, overdue=overdue, alert_history=alert_history)
+    return render_template(
+        "data.html",
+        snap_info=snap_info,
+        overdue=overdue,
+        alert_history=alert_history,
+        min_threshold=min_threshold,
+    )
 
 
 @app.route("/reports")
@@ -757,6 +779,100 @@ def reports_page():
 @app.route("/reports/download/<filename>")
 def reports_download(filename):
     return send_from_directory(str(REPORTS_DIR), filename)
+
+
+def _national_items_for_ui(stores_config: dict | None = None) -> list[dict]:
+    from feishu_client import cached_open_id
+
+    cfg = stores_config if isinstance(stores_config, dict) else load_stores_config()
+    national = cfg.get("national_recipients", {})
+    items: list[dict] = []
+    if isinstance(national, dict):
+        for key, value in sorted(national.items()):
+            if isinstance(value, dict):
+                phone = str(value.get("phone") or "").strip()
+                open_id = str(value.get("open_id") or "").strip()
+            else:
+                phone = str(value or "").strip()
+                open_id = ""
+            if not phone and not open_id:
+                continue
+            if not open_id and phone:
+                open_id = cached_open_id(phone)
+            items.append({"key": str(key), "name": str(key), "open_id": open_id, "resolved": bool(open_id)})
+    return items
+
+
+def _upsert_national_recipient(
+    *,
+    name: str,
+    orig_key: str = "",
+    open_id: str = "",
+    phone: str = "",
+) -> tuple[bool, str]:
+    clean_name = str(name or "").strip()
+    clean_orig = str(orig_key or "").strip()
+    clean_oid = str(open_id or "").strip()
+    clean_phone = str(phone or "").replace("+86-", "").replace("+86", "").replace(" ", "").replace("-", "").strip()
+    if not clean_name:
+        return False, "请填写姓名"
+
+    stores_data = _load_stores_json()
+    national = stores_data.get("national_recipients", {})
+    if not isinstance(national, dict):
+        national = {}
+
+    prev_val = national.get(clean_orig) if clean_orig else national.get(clean_name)
+    prev_phone = ""
+    prev_oid = ""
+    if isinstance(prev_val, dict):
+        prev_phone = str(prev_val.get("phone") or "").strip()
+        prev_oid = str(prev_val.get("open_id") or "").strip()
+    elif isinstance(prev_val, str):
+        prev_phone = prev_val.strip()
+
+    eff_phone = clean_phone or prev_phone
+    eff_oid = clean_oid or prev_oid
+    if not eff_oid and eff_phone:
+        from feishu_client import resolve_phone_to_open_id
+
+        try:
+            eff_oid = resolve_phone_to_open_id(eff_phone) or ""
+        except Exception:  # noqa: BLE001
+            eff_oid = ""
+    elif clean_phone and clean_phone != prev_phone and not clean_oid:
+        from feishu_client import resolve_phone_to_open_id
+
+        try:
+            resolved_new = resolve_phone_to_open_id(clean_phone) or ""
+            if resolved_new:
+                eff_oid = resolved_new
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not eff_oid and not eff_phone:
+        return False, "请从员工目录选择人员，或填写 11 位手机号"
+
+    if clean_orig and clean_orig != clean_name:
+        national.pop(clean_orig, None)
+    national[clean_name] = {"phone": eff_phone, "open_id": eff_oid}
+    stores_data["national_recipients"] = national
+    _save_stores_json(stores_data)
+    return True, ""
+
+
+def _delete_national_recipient(key: str) -> bool:
+    clean_key = str(key or "").strip()
+    if not clean_key:
+        return False
+    stores_data = _load_stores_json()
+    national = stores_data.get("national_recipients", {})
+    if isinstance(national, dict) and clean_key in national:
+        national.pop(clean_key, None)
+        stores_data["national_recipients"] = national
+        _save_stores_json(stores_data)
+        return True
+    return False
 
 
 @app.route("/contacts")
@@ -782,22 +898,8 @@ def contacts_page():
         )
     store_list.sort(key=lambda s: (s["region"], s["code"]))
 
-    from feishu_client import cached_open_id
-
-    national_list = []
-    if isinstance(national, dict):
-        for key, value in sorted(national.items()):
-            if isinstance(value, dict):
-                phone = str(value.get("phone") or "").strip()
-                open_id = str(value.get("open_id") or "").strip()
-            else:
-                phone = str(value or "").strip()
-                open_id = ""
-            if not phone and not open_id:
-                continue
-            if not open_id and phone:
-                open_id = cached_open_id(phone)
-            national_list.append({"key": key, "phone": phone, "resolved": bool(open_id)})
+    national_list = _national_items_for_ui(stores_config)
+    staff_options = build_staff_directory(stores_config)
 
     return render_template(
         "contacts.html",
@@ -805,6 +907,8 @@ def contacts_page():
         regions=regions,
         national=national,
         national_list=national_list,
+        staff_options=staff_options,
+        can_edit=_is_admin_request(),
     )
 
 
@@ -813,40 +917,68 @@ def clear_cache_page():
     return render_template("clear_cache.html")
 
 
+@app.route("/api/contacts/national", methods=["GET", "POST"])
+def api_contacts_national():
+    if request.method == "GET":
+        stores_config = load_stores_config()
+        return jsonify(
+            {
+                "ok": True,
+                "items": _national_items_for_ui(stores_config),
+                "staff_options": build_staff_directory(stores_config),
+                "can_edit": _is_admin_request(),
+            }
+        )
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "请求参数格式不正确"}), 400
+    ok, err = _upsert_national_recipient(
+        name=str(payload.get("name") or payload.get("key") or ""),
+        orig_key=str(payload.get("orig_key") or ""),
+        open_id=str(payload.get("open_id") or ""),
+        phone=str(payload.get("phone") or ""),
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "items": _national_items_for_ui()})
+
+
+@app.route("/api/contacts/national/delete", methods=["POST"])
+def api_contacts_national_delete():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
+    payload = request.get_json(silent=True) or {}
+    key = str(payload.get("key") or payload.get("name") or "").strip()
+    if not key:
+        return jsonify({"ok": False, "error": "未指定要删除的收件人"}), 400
+    _delete_national_recipient(key)
+    return jsonify({"ok": True, "items": _national_items_for_ui()})
+
+
 @app.route("/contacts/national/add", methods=["POST"])
 def contacts_national_add():
-    key = str(request.form.get("key", "") or "").strip()
-    phone = str(request.form.get("phone", "") or "").strip()
-    phone = phone.replace("+86-", "").replace("+86", "").replace(" ", "")
-    if not key or not phone:
-        return redirect(url_for("contacts_page"))
-
-    from feishu_client import resolve_phone_to_open_id
-
-    resolve_phone_to_open_id(phone)
-
-    stores_data = _load_stores_json()
-    national = stores_data.get("national_recipients", {})
-    if not isinstance(national, dict):
-        national = {}
-    national[key] = phone
-    stores_data["national_recipients"] = national
-    _save_stores_json(stores_data)
+    denied = _require_admin_guard(as_json=False)
+    if denied is not None:
+        return denied
+    _upsert_national_recipient(
+        name=str(request.form.get("key") or request.form.get("name") or ""),
+        orig_key=str(request.form.get("orig_key") or ""),
+        open_id=str(request.form.get("open_id") or ""),
+        phone=str(request.form.get("phone") or ""),
+    )
     return redirect(url_for("contacts_page"))
 
 
 @app.route("/contacts/national/delete", methods=["POST"])
 def contacts_national_delete():
-    key = str(request.form.get("key", "") or "").strip()
-    if not key:
-        return redirect(url_for("contacts_page"))
-
-    stores_data = _load_stores_json()
-    national = stores_data.get("national_recipients", {})
-    if isinstance(national, dict) and key in national:
-        national.pop(key, None)
-        stores_data["national_recipients"] = national
-        _save_stores_json(stores_data)
+    denied = _require_admin_guard(as_json=False)
+    if denied is not None:
+        return denied
+    _delete_national_recipient(str(request.form.get("key") or request.form.get("name") or ""))
     return redirect(url_for("contacts_page"))
 
 
@@ -1151,7 +1283,10 @@ def _in_accident_config_sync() -> bool:
 def _current_notify_actor() -> str:
     sess = getattr(g, "mhero_session", None)
     if sess is not None and getattr(sess, "via", "") != "auth-off":
-        return str(getattr(sess, "display", "") or getattr(sess, "name", "") or "管理员")
+        raw = str(getattr(sess, "display", "") or getattr(sess, "name", "") or "").strip()
+        if raw:
+            resolved = resolve_person_name(phone=raw, name=raw)
+            return resolved or raw
     return "管理员"
 
 
@@ -1288,8 +1423,8 @@ def _render_accident_thresholds_card() -> str:
         <svg class="ai" aria-hidden="true"><use href="#i-close"/></svg>
       </button>
     </div>
-    <div class="hc-modal-body">
-      <p class="hc-confirm-desc">确认将事故车超期分级阈值恢复为默认配置（黄色 7 天、橙色 10 天、红色 14 天）吗？保存后立即生效。</p>
+    <div class="hc-modal-body" style="padding:24px;overflow-y:auto;overscroll-behavior:contain;">
+      <p class="hc-confirm-desc">确认将事故车超期分级阈值恢复为默认配置（黄色 7 天、橙色 10 天、红色 14 天）吗？</p>
     </div>
     <div class="hc-modal-foot">
       <button type="button" class="ant-btn" id="acc-th-reset-cancel">取消</button>
@@ -1304,6 +1439,10 @@ def _render_accident_thresholds_card() -> str:
   var msgEl = document.getElementById('acc-th-msg');
   var metaEl = document.getElementById('acc-th-meta');
   var modal = document.getElementById('acc-th-reset-modal');
+  function lockScroll(locked) {
+    document.body.style.overflow = locked ? 'hidden' : '';
+    document.documentElement.style.overflow = locked ? 'hidden' : '';
+  }
   function setMsg(text, isErr) {
     if (!msgEl) return;
     msgEl.textContent = text || '';
@@ -1314,6 +1453,7 @@ def _render_accident_thresholds_card() -> str:
     try {
       var resp = await fetch('/api/accident/thresholds', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
@@ -1346,15 +1486,27 @@ def _render_accident_thresholds_card() -> str:
       submitThresholds({ thresholds: [t1, t2, t3] });
     });
   }
-  function closeModal() { if (modal) modal.classList.remove('is-open'); }
+  function openModal() {
+    if (!modal) return;
+    modal.classList.add('is-open');
+    lockScroll(true);
+  }
+  function closeModal() {
+    if (!modal) return;
+    modal.classList.remove('is-open');
+    lockScroll(false);
+  }
   if (resetBtn && modal) {
-    resetBtn.addEventListener('click', function(){ modal.classList.add('is-open'); });
+    resetBtn.addEventListener('click', openModal);
     var c1 = document.getElementById('acc-th-reset-close');
     var c2 = document.getElementById('acc-th-reset-cancel');
     var okBtn = document.getElementById('acc-th-reset-confirm');
     if (c1) c1.addEventListener('click', closeModal);
     if (c2) c2.addEventListener('click', closeModal);
     modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape' && modal.classList.contains('is-open')) closeModal();
+    });
     if (okBtn) okBtn.addEventListener('click', function(){
       closeModal();
       submitThresholds({ action: 'reset' });
@@ -1372,6 +1524,12 @@ def _render_accident_thresholds_card() -> str:
       </div>
 """
         reset_modal_html = ""
+
+    meta_right = (
+        f'<span class="acc-th-meta" id="acc-th-meta">{updated_meta}</span>'
+        if updated_meta
+        else ('<span class="ant-tag" id="acc-th-meta">只读</span>' if not can_edit else '<span class="acc-th-meta" id="acc-th-meta"></span>')
+    )
 
     return f"""
 <style>
@@ -1397,18 +1555,21 @@ def _render_accident_thresholds_card() -> str:
   border: 1px solid var(--ant-color-split, #ebebeb);
   font-size: 13px; line-height: 1.55; color: var(--color-text-secondary, #525252);
 }}
+.acc-th-facts {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
 .acc-th-nat {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
 .acc-th-nat-list {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--color-text-primary, #171717); }}
 </style>
 <section class="acc-th-card" id="acc-thresholds-card">
   <div class="acc-th-head">
-    <h2 class="acc-th-title">超期分级阈值与运行说明</h2>
-    <span class="acc-th-meta" id="acc-th-meta">{updated_meta if updated_meta else ('仅管理员可修改分级阈值' if not can_edit else '修改后立即生效于超期告警与在修明细')}</span>
+    <h2 class="acc-th-title">超期分级阈值</h2>
+    {meta_right}
   </div>
   {controls_html}
   <div class="acc-th-info">
-    <div><strong>执行时段：</strong>每日 10:00 发送超期告警、门店日报与区域日报；每日 17:00 发送门店、区域及全国完整日报。</div>
-    <div><strong>过滤说明：</strong>当前节点为「已作废」的维修工单不纳入超期提醒与报表统计。</div>
+    <div class="acc-th-facts">
+      <span class="hc-tag hc-tag-role">执行时段：每日 10:00 / 17:00</span>
+      <span class="hc-tag hc-tag-role">已作废工单不纳入统计</span>
+    </div>
     <div class="acc-th-nat">
       <div class="acc-th-nat-list">{nat_summary}</div>
       <a class="ant-btn ant-btn-sm" href="/contacts">管理门店联系人与全国收件人</a>

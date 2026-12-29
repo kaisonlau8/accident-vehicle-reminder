@@ -1,6 +1,29 @@
 {% extends "base.html" %}
 {% block title %}门店联系人 — 事故车提醒系统{% endblock %}
 {% block content %}
+<style>
+  .nat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .nat-head h2 { margin: 0; }
+  .nat-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .nat-staff-list {
+    max-height: 210px; overflow-y: auto; overscroll-behavior: contain;
+    border: 1px solid var(--color-separator-border, #e5e5e5); border-radius: 12px;
+    background: var(--color-background-primary-default, #fff);
+  }
+  .nat-staff-item {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border: 0; border-bottom: 1px solid var(--color-separator-border, #f0f0f0);
+    background: transparent; text-align: left; cursor: pointer; font-family: inherit; font-size: 13.5px;
+    color: var(--color-text-primary, #171717);
+  }
+  .nat-staff-item:last-child { border-bottom: 0; }
+  .nat-staff-item:hover, .nat-staff-item.is-selected { background: var(--color-pill-tab-blue-selected-background, #eff6ff); }
+  .nat-staff-sub { font-size: 12px; color: var(--color-text-secondary, #737373); }
+  .nat-err { font-size: 13px; color: #dc2626; display: none; }
+  .nat-ext-box { border: 1px solid var(--color-separator-border, #e5e5e5); border-radius: 12px; padding: 12px 14px; background: var(--color-background-secondary-default, #fafafa); }
+  .nat-ext-box summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--color-text-primary, #171717); list-style: none; }
+  .nat-ext-box summary::-webkit-details-marker { display: none; }
+</style>
 <h2 style="font-size:20px; margin-bottom:16px;">门店联系人</h2>
 
 <div class="card">
@@ -17,7 +40,7 @@
       <td>{{ s.name | nobreak_tail }}</td>
       <td>{{ s.region }}</td>
       <td>{{ s.supervisor }}</td>
-      <td>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span style="color:var(--red);">无联系人，门店消息将跳过</span>{% endif %}</td>
+      <td>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
@@ -26,44 +49,280 @@
 </div>
 
 <div class="card">
-  <h2>全国收件人</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">接收区域及全国汇总报表。</p>
-  <form method="post" action="/contacts/national/add" data-antd-loading="正在保存收件人…" style="margin-bottom:16px;">
-    <div class="form-row">
-      <div class="form-group">
-        <label>姓名</label>
-        <input type="text" name="key" placeholder="请输入姓名" required>
-      </div>
-      <div class="form-group">
-        <label>手机号</label>
-        <input type="text" name="phone" placeholder="11 位手机号" required>
-      </div>
-      <div class="form-group" style="flex:0 0 auto; align-self:end;">
-        <button type="submit" class="btn btn-primary">新增/更新</button>
-      </div>
-    </div>
-  </form>
+  <div class="nat-head">
+    <h2>全国收件人（<span id="nat-count">{{ national_list | length }}</span> 人）</h2>
+    {% if can_edit %}
+    <button type="button" class="btn btn-primary btn-sm" id="btn-nat-add"><svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>新增全国收件人</button>
+    {% endif %}
+  </div>
   <div class="table-scroll" role="region" aria-label="全国收件人（可横向滚动）" tabindex="0">
   <table>
-    <thead><tr><th>姓名</th><th>手机号</th><th>飞书账号</th><th>操作</th></tr></thead>
-    <tbody>
+    <thead><tr><th>姓名</th><th>飞书账号</th>{% if can_edit %}<th>操作</th>{% endif %}</tr></thead>
+    <tbody id="nat-tbody">
     {% for item in national_list %}
     <tr>
-      <td>{{ item.key }}</td>
-      <td>{{ item.phone }}</td>
-      <td>{% if item.resolved %}已匹配{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
+      <td>{{ item.name }}</td>
+      <td>{% if item.resolved %}<span class="badge badge-green">已匹配</span>{% else %}<span class="badge badge-red">待匹配</span>{% endif %}</td>
+      {% if can_edit %}
       <td>
-        <form method="post" action="/contacts/national/delete" data-antd-loading="正在删除…" data-antd-confirm="确认删除全国收件人：{{ item.key | e }}？" onsubmit="return confirm('确认删除全国收件人：{{ item.key | e }}？');">
-          <input type="hidden" name="key" value="{{ item.key }}">
-          <button type="submit" class="btn btn-danger btn-sm">删除</button>
-        </form>
+        <div class="nat-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-nat-edit="{{ item.name | e }}" data-nat-oid="{{ item.open_id | e }}">编辑</button>
+          <button type="button" class="btn btn-danger btn-sm" data-nat-del="{{ item.name | e }}">删除</button>
+        </div>
       </td>
+      {% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="4" style="color:var(--gray);">暂无全国收件人</td></tr>
+    <tr><td colspan="{{ 3 if can_edit else 2 }}" style="color:var(--gray);">暂无全国收件人</td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
 </div>
+
+{% if can_edit %}
+<div class="acc-modal-mask" id="nat-modal" role="dialog" aria-modal="true" aria-labelledby="nat-modal-title">
+  <div class="acc-modal-dialog">
+    <div class="acc-modal-head">
+      <h3 id="nat-modal-title">新增全国收件人</h3>
+      <button type="button" class="ds-close" id="nat-modal-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form id="nat-form" class="acc-modal-form">
+      <div class="acc-modal-body">
+        <input type="hidden" id="nat-orig-key" value="">
+        <input type="hidden" id="nat-open-id" value="">
+        <div class="form-group" style="margin-bottom:0;" id="nat-staff-wrap">
+          <label for="nat-staff-search">从员工目录选择</label>
+          <input type="text" id="nat-staff-search" placeholder="输入姓名、区域或门店筛选">
+          <div class="nat-staff-list" id="nat-staff-list" style="margin-top:8px;"></div>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="nat-name">姓名</label>
+          <input type="text" id="nat-name" placeholder="请输入姓名" required>
+        </div>
+        <details class="nat-ext-box" id="nat-ext-details">
+          <summary>+ 维护外部人员手机号（选填）</summary>
+          <div class="form-group" style="margin-top:10px; margin-bottom:0;">
+            <label for="nat-phone">手机号</label>
+            <input type="text" id="nat-phone" placeholder="11 位手机号（仅用于匹配飞书账号）">
+          </div>
+        </details>
+        <div class="nat-err" id="nat-err" role="alert"></div>
+      </div>
+      <div class="acc-modal-foot">
+        <button type="button" class="btn btn-outline" id="nat-modal-cancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="nat-modal-save">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="acc-modal-mask" id="nat-delete-modal" role="dialog" aria-modal="true" aria-labelledby="nat-del-title">
+  <div class="acc-modal-dialog is-sm">
+    <div class="acc-modal-head">
+      <h3 id="nat-del-title">确认删除全国收件人</h3>
+      <button type="button" class="ds-close" id="nat-del-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="acc-modal-body">
+      <p id="nat-del-desc" style="margin:0; font-size:14px; line-height:1.6;"></p>
+    </div>
+    <div class="acc-modal-foot">
+      <button type="button" class="btn btn-outline" id="nat-del-cancel">取消</button>
+      <button type="button" class="btn btn-danger" id="nat-del-confirm">确认删除</button>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if can_edit %}
+<script type="application/json" id="nat-staff-boot">{{ staff_options | tojson }}</script>
+<script>
+(function(){
+  var staffBoot = document.getElementById('nat-staff-boot');
+  var staffList = [];
+  try { staffList = JSON.parse(staffBoot ? staffBoot.textContent : '[]') || []; } catch (_e) { staffList = []; }
+
+  var modal = document.getElementById('nat-modal');
+  var delModal = document.getElementById('nat-delete-modal');
+  var form = document.getElementById('nat-form');
+  var tbody = document.getElementById('nat-tbody');
+  var countEl = document.getElementById('nat-count');
+  var titleEl = document.getElementById('nat-modal-title');
+  var origEl = document.getElementById('nat-orig-key');
+  var oidEl = document.getElementById('nat-open-id');
+  var nameEl = document.getElementById('nat-name');
+  var phoneEl = document.getElementById('nat-phone');
+  var searchEl = document.getElementById('nat-staff-search');
+  var listBox = document.getElementById('nat-staff-list');
+  var extDetails = document.getElementById('nat-ext-details');
+  var errEl = document.getElementById('nat-err');
+  var pendingDelKey = '';
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch];
+    });
+  }
+  function syncScrollLock() {
+    var anyOpen = (modal && modal.classList.contains('is-open')) || (delModal && delModal.classList.contains('is-open'));
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
+    document.documentElement.style.overflow = anyOpen ? 'hidden' : '';
+  }
+  function showErr(msg) {
+    if (!errEl) return;
+    errEl.textContent = msg || '';
+    errEl.style.display = msg ? '' : 'none';
+  }
+  function renderStaff(query) {
+    if (!listBox) return;
+    var q = String(query || '').trim().toLowerCase();
+    var filtered = staffList.filter(function(item){
+      if (!q) return true;
+      return (item.name + ' ' + item.role_label + ' ' + item.region + ' ' + item.store_name).toLowerCase().indexOf(q) !== -1;
+    }).slice(0, 60);
+    if (!filtered.length) {
+      listBox.innerHTML = '<div style="padding:10px 12px;font-size:13px;color:var(--gray);">未找到匹配人员</div>';
+      return;
+    }
+    var curOid = oidEl ? oidEl.value : '';
+    listBox.innerHTML = filtered.map(function(it){
+      var sub = [it.role_label, it.region, it.store_name].filter(Boolean).join(' · ');
+      var sel = curOid && curOid === it.open_id ? ' is-selected' : '';
+      return '<button type="button" class="nat-staff-item' + sel + '" data-pick-oid="' + esc(it.open_id) + '" data-pick-name="' + esc(it.name) + '">' +
+        '<span>' + esc(it.name) + '</span>' +
+        '<span class="nat-staff-sub">' + esc(sub) + '</span>' +
+        '</button>';
+    }).join('');
+  }
+  function renderRows(items) {
+    if (countEl) countEl.textContent = String((items || []).length);
+    if (!tbody) return;
+    if (!items || !items.length) {
+      tbody.innerHTML = '<tr><td colspan="3" style="color:var(--gray);">暂无全国收件人</td></tr>';
+      return;
+    }
+    tbody.innerHTML = items.map(function(it){
+      var badge = it.resolved ? '<span class="badge badge-green">已匹配</span>' : '<span class="badge badge-red">待匹配</span>';
+      return '<tr>' +
+        '<td>' + esc(it.name) + '</td>' +
+        '<td>' + badge + '</td>' +
+        '<td><div class="nat-actions">' +
+          '<button type="button" class="btn btn-outline btn-sm" data-nat-edit="' + esc(it.name) + '" data-nat-oid="' + esc(it.open_id || '') + '">编辑</button>' +
+          '<button type="button" class="btn btn-danger btn-sm" data-nat-del="' + esc(it.name) + '">删除</button>' +
+        '</div></td></tr>';
+    }).join('');
+  }
+  function openModal(mode, name, openId) {
+    titleEl.textContent = mode === 'edit' ? ('编辑全国收件人：' + name) : '新增全国收件人';
+    origEl.value = mode === 'edit' ? (name || '') : '';
+    oidEl.value = openId || '';
+    nameEl.value = name || '';
+    phoneEl.value = '';
+    searchEl.value = '';
+    if (extDetails) extDetails.open = false;
+    showErr('');
+    renderStaff('');
+    modal.classList.add('is-open');
+    syncScrollLock();
+  }
+  function closeModal() {
+    modal.classList.remove('is-open');
+    syncScrollLock();
+  }
+  function openDelModal(key) {
+    pendingDelKey = key || '';
+    var desc = document.getElementById('nat-del-desc');
+    if (desc) desc.textContent = '确认删除全国收件人「' + pendingDelKey + '」吗？';
+    delModal.classList.add('is-open');
+    syncScrollLock();
+  }
+  function closeDelModal() {
+    pendingDelKey = '';
+    delModal.classList.remove('is-open');
+    syncScrollLock();
+  }
+
+  var addBtn = document.getElementById('btn-nat-add');
+  if (addBtn) addBtn.addEventListener('click', function(){ openModal('add', '', ''); });
+  document.getElementById('nat-modal-close').addEventListener('click', closeModal);
+  document.getElementById('nat-modal-cancel').addEventListener('click', closeModal);
+  modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+  document.getElementById('nat-del-close').addEventListener('click', closeDelModal);
+  document.getElementById('nat-del-cancel').addEventListener('click', closeDelModal);
+  delModal.addEventListener('click', function(e){ if (e.target === delModal) closeDelModal(); });
+
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape') { closeModal(); closeDelModal(); }
+  });
+
+  if (searchEl) searchEl.addEventListener('input', function(){ renderStaff(searchEl.value); });
+  if (listBox) listBox.addEventListener('click', function(e){
+    var btn = e.target.closest('[data-pick-oid]');
+    if (!btn) return;
+    oidEl.value = btn.getAttribute('data-pick-oid') || '';
+    nameEl.value = btn.getAttribute('data-pick-name') || '';
+    renderStaff(searchEl ? searchEl.value : '');
+    showErr('');
+  });
+
+  if (tbody) tbody.addEventListener('click', function(e){
+    var editBtn = e.target.closest('[data-nat-edit]');
+    if (editBtn) {
+      openModal('edit', editBtn.getAttribute('data-nat-edit'), editBtn.getAttribute('data-nat-oid'));
+      return;
+    }
+    var delBtn = e.target.closest('[data-nat-del]');
+    if (delBtn) openDelModal(delBtn.getAttribute('data-nat-del'));
+  });
+
+  if (form) form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    showErr('');
+    var payload = {
+      orig_key: origEl.value.trim(),
+      name: nameEl.value.trim(),
+      open_id: oidEl.value.trim(),
+      phone: phoneEl.value.trim()
+    };
+    if (!payload.name) { showErr('请输入姓名'); return; }
+    try {
+      var resp = await fetch('/api/contacts/national', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+      renderRows(data.items || []);
+      closeModal();
+      if (window.AntdFeedback) AntdFeedback.message.success('已保存全国收件人');
+    } catch (err) {
+      showErr(err.message || '保存失败');
+    }
+  });
+
+  document.getElementById('nat-del-confirm').addEventListener('click', async function(){
+    if (!pendingDelKey) return;
+    try {
+      var resp = await fetch('/api/contacts/national/delete', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: pendingDelKey })
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || '删除失败');
+      renderRows(data.items || []);
+      closeDelModal();
+      if (window.AntdFeedback) AntdFeedback.message.success('已删除全国收件人');
+    } catch (err) {
+      closeDelModal();
+      if (window.AntdFeedback) AntdFeedback.message.error(err.message || '删除失败');
+    }
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

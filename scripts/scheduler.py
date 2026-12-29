@@ -22,7 +22,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from import_excel import import_excel
-from rule_engine import evaluate_rules, load_stores_config
+from rule_engine import evaluate_rules, load_stores_config, resolve_person_name
 from report_generator import generate_national_report, generate_all_region_reports, generate_all_store_reports
 from message_dispatcher import (
     dispatch_alerts,
@@ -111,21 +111,23 @@ def _refresh_contacts_before_run() -> None:
 
 
 def _override_recipients(results: dict, test_phone: str) -> dict:
-    """测试模式：将所有收件人替换为指定手机号，一条都不跳过。"""
+    """测试模式：将所有收件人替换为指定测试目标（附真实姓名），一条都不跳过。"""
+    test_name = resolve_person_name(phone=test_phone) or "测试接收人"
+    test_target = {"name": test_name, "phone": test_phone, "role": "admin"}
     # 告警：每条都发
     for alert in results["alerts"]:
-        alert["recipient_phones"] = [test_phone]
+        alert["recipient_phones"] = [dict(test_target)]
 
     # 门店报表：每条都发（去掉 count 过滤）
     for store_code, report in results["store_reports"].items():
-        report["recipient_phones"] = [test_phone]
+        report["recipient_phones"] = [dict(test_target)]
 
     # 区域报表：每条都发
     for region_name, report in results["region_reports"].items():
-        report["recipient_phones"] = [test_phone]
+        report["recipient_phones"] = [dict(test_target)]
 
     # 全国报表
-    results["national_report"]["recipient_phones"] = [test_phone]
+    results["national_report"]["recipient_phones"] = [dict(test_target)]
 
     return results
 

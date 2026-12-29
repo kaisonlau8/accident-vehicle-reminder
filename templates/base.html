@@ -190,9 +190,39 @@
     .container { max-width: 960px; margin: 24px auto; padding: 0 16px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
     .stat { padding: 16px; }
-    .stat .num { font: var(--type-title-1); }
+    .stat .num { font: var(--type-title-1); font-variant-numeric: tabular-nums; }
     .stat .label { font: var(--type-body-2); }
-    th, td { padding: 8px 12px; vertical-align: middle; }
+    th, td { padding: 8px 12px; vertical-align: middle; font-variant-numeric: tabular-nums; }
+    .acc-modal-mask {
+      position: fixed; inset: 0; z-index: 1200;
+      background: var(--color-overlay, rgba(15, 23, 42, .45));
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .acc-modal-mask.is-open { display: flex; }
+    .acc-modal-dialog {
+      width: min(560px, 100%); max-height: 90vh;
+      background: var(--color-background-primary-default, #fff);
+      border: 1px solid var(--color-separator-border, #ebebeb);
+      border-radius: 18px;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, .18);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .acc-modal-dialog.is-sm { width: min(460px, 100%); }
+    .acc-modal-head {
+      padding: 18px 24px; border-bottom: 1px solid var(--color-separator-border, #ebebeb);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none;
+    }
+    .acc-modal-head h3 { margin: 0; font-size: 16.5px; font-weight: 600; color: var(--color-text-primary, #0a0a0a); }
+    .acc-modal-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+    .acc-modal-body {
+      padding: 24px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .acc-modal-foot {
+      padding: 16px 24px; border-top: 1px solid var(--color-separator-border, #ebebeb);
+      background: var(--color-background-secondary-default, #fafafa);
+      display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-shrink: 0;
+    }
     .badge-yellow { background: var(--color-notification-warning-background); color: var(--color-status-yellow-text); }
     .badge-orange { background: var(--color-status-yellow-background); color: var(--color-status-yellow-text); }
     .badge-red { background: var(--color-status-rose-background); color: var(--color-status-rose-text); }
