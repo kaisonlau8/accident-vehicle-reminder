@@ -1115,6 +1115,40 @@ def _import_only(xlsx_path: str):
     print(f"导入完成: {data.get('total_records', 0)} 条记录, {data.get('accident_records', '?')} 条事故车")
 
 
+# ── HeroClaw 通知管理统一模块 ──────────────────────────────────
+def _current_notify_actor() -> str:
+    sess = getattr(g, "mhero_session", None)
+    if sess is not None and getattr(sess, "via", "") != "auth-off":
+        return str(getattr(sess, "display", "") or getattr(sess, "name", "") or "管理员")
+    return "管理员"
+
+
+def _sync_accident_todo_from_notify_rules(_rules: list[dict]) -> None:
+    if _accident_notify_store is not None:
+        flags = _accident_notify_store.derive_todo_flags("overdue_days")
+        save_todo_config(flags)
+
+
+try:
+    from mhero_auth.heroclaw import NotifyConfigStore as _HCNotifyStore
+    from mhero_auth.notify_ui import register_flask_notify_routes as _hc_register_routes
+
+    _accident_notify_store = _HCNotifyStore(
+        "accident",
+        DATA_DIR / "heroclaw_notify_rules.json",
+        on_change=_sync_accident_todo_from_notify_rules,
+    )
+    _hc_register_routes(
+        app,
+        _accident_notify_store,
+        render_page=lambda panel_html: render_template("notifications.html", panel_html=panel_html),
+        can_edit_fn=_is_admin_request,
+        actor_fn=_current_notify_actor,
+    )
+except ImportError:  # pragma: no cover
+    _accident_notify_store = None
+
+
 if __name__ == "__main__":
     import argparse
 

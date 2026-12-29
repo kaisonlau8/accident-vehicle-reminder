@@ -197,3 +197,87 @@ def test_contacts_page_removes_manual_sync_controls(monkeypatch):
     assert client.post("/contacts/sync").status_code == 404
     assert client.post("/contacts/upload").status_code == 404
 
+
+def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path, monkeypatch):
+    import json as _json
+    import urllib.request as _urlreq
+    import message_dispatcher as _md
+
+    rules_file = tmp_path / "heroclaw_notify_rules.json"
+    monkeypatch.setattr(_md, "NOTIFY_RULES_PATH", rules_file)
+    if web_console._accident_notify_store is not None:
+        monkeypatch.setattr(web_console._accident_notify_store, "path", rules_file)
+
+    client = web_console.app.test_client()
+    page = client.get("/notifications")
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert "通知管理" in html
+    assert 'href="/notifications"' in html
+    assert "▼" not in html and "▾" not in html
+
+    # 修改规则为「仅发飞书待办」并定制模板，验证 dispatch_alerts 不再发送 IM 卡片，仅通过 HeroClaw 创建待办
+    save_resp = client.post(
+        "/api/notifications/rules",
+        json={
+            "id": "accident_overdue_alert",
+            "name": "超期仅下发待办",
+            "enabled": True,
+            "trigger_type": "overdue_days",
+            "trigger_params": {"threshold": 7},
+            "delivery_mode": "todo",
+            "msg_format": "card",
+            "recipient_roles": ["store"],
+            "title_template": "超期提醒 {门店名称}",
+            "body_template": "车架号 {车架号}",
+            "todo_summary_template": "专项待办：{门店名称} {车架号后8位}",
+        },
+    )
+    assert save_resp.status_code == 200
+
+    hc_calls = []
+
+    class _Resp:
+        status = 200
+
+        def __init__(self, d):
+            self._b = _json.dumps(d).encode("utf-8")
+
+        def read(self):
+            return self._b
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=20.0):
+        body = _json.loads(req.data.decode("utf-8"))
+        hc_calls.append((req.full_url, body))
+        return _Resp({"ok": True, "notify_ok": False, "todo_ok": True, "todo_result": {"ok": True, "task_guid": "guid_acc_1", "action": "created"}})
+
+    monkeypatch.setenv("MHERO_HEROCLAW_URL", "http://127.0.0.1:9017")
+    monkeypatch.setattr(_urlreq, "urlopen", fake_urlopen)
+    monkeypatch.setattr(_md, "FOLLOWUP_DIR", tmp_path / "fup")
+
+    res = _md.dispatch_alerts(
+        [
+            {
+                "vin": "LDP91700001234567",
+                "store_name": "武汉光谷店",
+                "store_code": "S01",
+                "region": "华中区",
+                "days_in_shop": 12,
+                "level": {"label": "10天超期", "color": "orange"},
+                "recipient_phones": [{"name": "李经理", "open_id": "ou_mgr_01"}],
+            }
+        ],
+        alert_history_path=tmp_path / "hist.json",
+    )
+    assert res["todo_created"] == 1
+    send_bodies = [b for u, b in hc_calls if u.endswith("/api/v1/notify/send")]
+    assert len(send_bodies) == 1
+    assert send_bodies[0]["channel"] == "todo"
+    assert send_bodies[0]["todo"]["summary"] == "专项待办：武汉光谷店 01234567"
+

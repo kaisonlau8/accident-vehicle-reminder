@@ -13,6 +13,7 @@ from pathlib import Path
 # 同目录导入
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feishu_client import (
+    heroclaw_context,
     resolve_phone_to_open_id,
     send_card_message,
     send_file_message,
@@ -23,6 +24,25 @@ from feishu_client import (
 )
 from time_utils import beijing_strftime
 from rule_engine import load_todo_config, normalize_todo_config
+
+try:
+    from mhero_auth.heroclaw import (
+        NotifyConfigStore,
+        build_simple_feishu_card,
+        render_template_text,
+    )
+except ImportError:  # pragma: no cover
+    NotifyConfigStore = None  # type: ignore[assignment]
+    build_simple_feishu_card = None  # type: ignore[assignment]
+    render_template_text = None  # type: ignore[assignment]
+
+NOTIFY_RULES_PATH = Path(__file__).resolve().parent.parent / "data" / "heroclaw_notify_rules.json"
+
+
+def get_accident_notify_store(path: Path | None = None):
+    if NotifyConfigStore is None:
+        return None
+    return NotifyConfigStore("accident", path or NOTIFY_RULES_PATH)
 
 try:
     from mhero_auth.feishu_todo import (
@@ -369,6 +389,32 @@ def dispatch_alerts(
     create_store_todo = _should_create_todo_for_role("store", todo_cfg)
     create_supervisor_todo = _should_create_todo_for_role("supervisor", todo_cfg)
 
+    custom_rule = None
+    send_im_notify = True
+    n_store = get_accident_notify_store()
+    if n_store is not None and n_store.path.exists():
+        custom_rule = n_store.primary_rule_for_trigger("overdue_days")
+        if custom_rule is None:
+            # 管理员在通知管理中显式停用了超期提醒规则
+            return {
+                "total_sent": 0,
+                "total_failed": 0,
+                "todo_created": 0,
+                "todo_updated": 0,
+                "todo_completed": 0,
+                "todo_failed": 0,
+                "todo_permission_denied": 0,
+                "todo_skipped": len(alerts),
+                "todo_config": todo_cfg,
+                "disabled_by_notify_rule": True,
+            }
+        d_mode = str(custom_rule.get("delivery_mode") or "both")
+        send_im_notify = d_mode in ("notify", "both")
+        if todo_config is None:
+            roles_set = set(custom_rule.get("recipient_roles") or [])
+            create_store_todo = (d_mode in ("todo", "both")) and ("store" in roles_set)
+            create_supervisor_todo = (d_mode in ("todo", "both")) and bool(roles_set & {"supervisor", "national", "admin"})
+
     if dry_run:
         return {
             "total_sent": 0,
@@ -493,6 +539,29 @@ def dispatch_alerts(
         targets = _targets(alert.get("recipient_phones", []))
         card = build_alert_card(alert)
         summary_store, desc_store, due_date = _build_rule1_todo_fields(alert, snapshot_date or "", role="store")
+        if custom_rule is not None and render_template_text is not None:
+            ctx = {
+                "门店名称": alert.get("store_name", ""),
+                "门店编码": alert.get("store_code", ""),
+                "区域": alert.get("region", ""),
+                "车架号": vin,
+                "车架号后8位": vin[-8:] if vin else "",
+                "车型": alert.get("vehicle_model", ""),
+                "进店日期": alert.get("entry_date", ""),
+                "在店天数": alert.get("days_in_shop", 0),
+                "当前节点": alert.get("current_stage", ""),
+                "超期级别": (alert.get("level") or {}).get("label", "超期"),
+                "快照日期": snapshot_date or "",
+            }
+            if custom_rule.get("custom_recipients"):
+                targets.extend(_targets(custom_rule["custom_recipients"]))
+            r_title = render_template_text(custom_rule.get("title_template", ""), ctx, system_id="accident")
+            r_body = render_template_text(custom_rule.get("body_template", ""), ctx, system_id="accident")
+            if r_title and r_body and build_simple_feishu_card is not None:
+                card = build_simple_feishu_card(r_title, r_body, template="orange", footer="事故车提醒 · HeroClaw")
+            r_todo = render_template_text(custom_rule.get("todo_summary_template", ""), ctx, system_id="accident")
+            if r_todo:
+                summary_store = r_todo
 
         for target in targets:
             phone = target.get("phone") or ""
@@ -508,8 +577,21 @@ def dispatch_alerts(
                 total_failed += 1
                 continue
 
-            result = send_card_message(open_id, card)
-            success = result is not None
+            if send_im_notify:
+                with heroclaw_context(
+                    scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
+                    rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
+                    recipient_name=target.get("name") or "",
+                    recipient_role="store",
+                    region=alert.get("region") or "",
+                    store_code=alert.get("store_code") or "",
+                    store_name=alert.get("store_name") or "",
+                    biz_key=vin,
+                ):
+                    result = send_card_message(open_id, card)
+                success = result is not None
+            else:
+                success = True
 
             task_guid = ""
             todo_action = ""

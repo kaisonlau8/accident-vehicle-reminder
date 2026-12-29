@@ -201,8 +201,8 @@
     .form-group { margin-bottom: 16px; min-width: 0; }
     .form-group > label:not(.checkbox) { display: block; font: var(--type-body-medium); margin-bottom: 4px; }
     .form-group input:not([type=checkbox]):not([type=radio]), .form-group textarea {
-      width: 100%; padding: 0 12px; height: 36px; border: 1px solid var(--color-border-button-default); border-radius: var(--radius-2lg);
-      font-family: var(--font-sans); font-size: var(--text-body); line-height: normal; color: var(--color-text-primary); background: var(--color-background-primary-default);
+      width: 100%; padding: 7px 12px; height: 36px; border: 1px solid var(--color-border-button-default); border-radius: var(--radius-2lg);
+      font-family: var(--font-sans); font-size: var(--text-body); line-height: 20px; color: var(--color-text-primary); background: var(--color-background-primary-default);
     }
     .form-group select { width: 100%; }
     .form-group textarea { resize: vertical; min-height: 80px; height: auto; padding: 8px 12px; }
@@ -257,6 +257,7 @@
       </div>
       <a href="/" class="{{ 'cur' if request.path == '/' }}" {% if request.path == '/' %}aria-current="page"{% endif %}>仪表盘</a>
       <a href="/rules" class="{{ 'cur' if request.path.startswith('/rules') }}" {% if request.path.startswith('/rules') %}aria-current="page"{% endif %}>规则管理</a>
+      <a href="/notifications" class="{{ 'cur' if request.path.startswith('/notifications') }}" {% if request.path.startswith('/notifications') %}aria-current="page"{% endif %}>通知管理</a>
       <a href="/data" class="{{ 'cur' if request.path.startswith('/data') }}" {% if request.path.startswith('/data') %}aria-current="page"{% endif %}>数据查看</a>
       <a href="/reports" class="{{ 'cur' if request.path.startswith('/reports') }}" {% if request.path.startswith('/reports') %}aria-current="page"{% endif %}>报表下载</a>
       <a href="/contacts" class="{{ 'cur' if request.path.startswith('/contacts') }}" {% if request.path.startswith('/contacts') %}aria-current="page"{% endif %}>门店联系人</a>
