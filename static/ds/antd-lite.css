@@ -434,8 +434,8 @@ a:hover { text-decoration: underline; }
 .ant-layout { display: flex; flex-direction: column; min-height: 100vh; min-width: 0; }
 .ant-layout-content { flex: 1; min-width: 0; }
 
-/* ---- 4.2 顶栏（浅色表面 + 语义分割线） ---- */
-.ant-header, .topbar {
+/* ---- 4.2 顶栏（浅色表面 + 语义分割线；全系统默认顶部冻结） ---- */
+.ant-header, .topbar, body > .nav {
   position: sticky;
   top: 0;
   z-index: var(--ant-z-topbar);
@@ -1561,17 +1561,55 @@ select::-ms-expand,
   }
 }
 
-/* ---- 8.3 复选框 ---- */
-.ant-checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-height: 28px; line-height: 1.25; white-space: nowrap; }
-.ant-checkbox input[type="checkbox"] {
+/* ---- 8.3 复选框 / 单选框（全局统一与文字垂直居中，严禁直接对 th/td 设 display:flex） ---- */
+:where(input[type="checkbox"], input[type="radio"]) {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  vertical-align: middle;
+  accent-color: var(--ant-primary);
+  cursor: pointer;
+}
+:where(label:has(> input[type="checkbox"]), label:has(> input[type="radio"])) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.ds-check-inline,
+.ant-checkbox,
+.ant-checkbox-wrapper,
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.ant-checkbox { min-height: 28px; white-space: nowrap; }
+.ds-check-inline { min-height: 0; white-space: nowrap; }
+:is(.ds-check-inline, .ant-checkbox, .ant-checkbox-wrapper, .checkbox) > input[type="checkbox"],
+:is(.ds-check-inline, .ant-checkbox, .ant-checkbox-wrapper, .checkbox) > input[type="radio"] {
   width: 16px;
   height: 16px;
   margin: 0;
   flex: none;
+  vertical-align: middle;
   accent-color: var(--ant-primary);
   cursor: pointer;
 }
-.ant-checkbox-input:hover, .ant-checkbox:hover input[type="checkbox"] { accent-color: var(--ant-primary-hover); }
+th :is(.ds-check-inline, .ant-checkbox) {
+  min-height: 0;
+  font: inherit;
+  color: inherit;
+}
+.ant-checkbox-input:hover, .ant-checkbox:hover input[type="checkbox"],
+.ds-check-inline:hover input[type="checkbox"], .ds-check-inline:hover input[type="radio"] { accent-color: var(--ant-primary-hover); }
 .ant-checkbox.ant-checkbox-disabled { color: var(--ant-color-text-quaternary); cursor: not-allowed; }
 
 /* ---- 8.4 表单项（label 14 主文本色；行距 24；垂直/水平两种） ---- */

@@ -145,7 +145,55 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
 def test_topbar_prevents_title_and_userbar_overlap():
     base_html = (web_console.PLUGIN_ROOT / "templates" / "base.html").read_text(encoding="utf-8")
     assert ".nav h1 { font: var(--type-headline); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }" in base_html
+    assert ".nav { position: sticky; top: 0; z-index: var(--ant-z-topbar); }" in base_html
     assert ".nav-links { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }" in base_html
-    assert "@media (max-width: 1380px)" in base_html
-    assert ".nav-mode { display: none; }" in base_html
+    assert ".form-group > label:not(.checkbox)" in base_html
+    assert "nav-mode" not in base_html
+    assert "当前模式:" not in base_html
+    nav_block = base_html.split('<div class="nav-links"', 1)[1].split('<button type="button" class="nav-toggle"', 1)[0]
+    for removed in ('href="/mode"', 'href="/trigger"', "模式切换", "手动触发"):
+        assert removed not in nav_block
+    for kept in ("仪表盘", "规则管理", "数据查看", "报表下载", "门店联系人", "清理缓存"):
+        assert kept in nav_block
+    assert 'href="/contacts"' in nav_block
+
+
+def test_contacts_page_removes_manual_sync_controls(monkeypatch):
+    monkeypatch.setattr(
+        web_console,
+        "load_stores_config",
+        lambda: {
+            "stores": {
+                "MSCHUB002": {
+                    "name": "武汉光谷用户中心",
+                    "region": "华中区",
+                    "supervisor": {"name": "张督导", "phone": "", "open_id": "ou_sup1"},
+                    "service_manager": {"name": "李经理", "phone": "", "open_id": "ou_mgr1"},
+                }
+            },
+            "regions": {},
+            "national_recipients": {},
+        },
+    )
+    client = web_console.app.test_client()
+    html = client.get("/contacts").get_data(as_text=True)
+    visible = html.split("<body", 1)[1].split("<script>", 1)[0]
+    assert "门店列表" in visible
+    assert "MSCHUB002" in visible
+    assert "武汉光谷" in visible
+    assert "全国收件人" in visible
+    for forbidden in (
+        "立即同步",
+        "手动同步",
+        "从「猛士联络人」同步",
+        "/contacts/sync",
+        "/contacts/upload",
+        "（系统自动同步）",
+        "▼",
+        "▾",
+    ):
+        assert forbidden not in visible
+    assert client.post("/contacts/sync-bitable").status_code == 404
+    assert client.post("/contacts/sync").status_code == 404
+    assert client.post("/contacts/upload").status_code == 404
 

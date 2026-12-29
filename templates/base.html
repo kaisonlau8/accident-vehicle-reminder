@@ -25,14 +25,10 @@
     }
     .nav-links a.cur { color: var(--color-button-ghost-foreground); background: var(--color-pill-tab-blue-selected-background); font-weight: 600; }
     .nav-links { display: flex; align-items: center; gap: 4px; }
-    .nav-mode { margin-left: 0; flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
     @media (min-width: 861px) {
       .nav { position: sticky; top: 0; z-index: var(--ant-z-topbar); }
       .nav-links { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
       .nav-links::-webkit-scrollbar { display: none; }
-    }
-    @media (max-width: 1380px) {
-      .nav-mode { display: none; }
     }
     @media (min-width: 861px) and (max-width: 1240px) {
       .nav { padding: 5px 16px; gap: 12px; }
@@ -149,7 +145,6 @@
         padding: 0;
       }
       .nav-toggle-text { display: none; }
-      .nav-mode { order: 1; display: none; }
       .nav-toggle,
       .nav-overlay,
       .nav-drawer-head { display: flex; }
@@ -204,7 +199,7 @@
     .badge-blue { background: var(--color-status-blue-background); color: var(--color-status-blue-text); }
     .badge-green { background: var(--color-status-lime-background); color: var(--color-status-lime-text); }
     .form-group { margin-bottom: 16px; min-width: 0; }
-    .form-group label { display: block; font: var(--type-body-medium); margin-bottom: 4px; }
+    .form-group > label:not(.checkbox) { display: block; font: var(--type-body-medium); margin-bottom: 4px; }
     .form-group input:not([type=checkbox]):not([type=radio]), .form-group textarea {
       width: 100%; padding: 0 12px; height: 36px; border: 1px solid var(--color-border-button-default); border-radius: var(--radius-2lg);
       font-family: var(--font-sans); font-size: var(--text-body); line-height: normal; color: var(--color-text-primary); background: var(--color-background-primary-default);
@@ -214,10 +209,10 @@
     .form-row { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin-bottom: 16px; }
     .form-row:last-child { margin-bottom: 0; }
     .form-row .form-group { flex: 1 1 200px; margin-bottom: 0; }
-    .checkbox { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; line-height: 1.4; }
-    .checkbox.clear-item { display: flex; align-items: flex-start; gap: 8px; min-height: 28px; }
-    .checkbox.clear-item input[type=checkbox] { margin-top: 3px; }
-    .checkbox input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--color-accent-600); }
+    .checkbox, .form-group label.checkbox { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; line-height: 1.4; margin-bottom: 0; font-weight: 400; cursor: pointer; vertical-align: middle; }
+    .checkbox.clear-item { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: default; }
+    .checkbox.clear-item label { margin: 0; line-height: 1.45; cursor: pointer; }
+    .checkbox input[type=checkbox], .checkbox input[type=radio] { width: 16px; height: 16px; margin: 0; flex: none; vertical-align: middle; accent-color: var(--color-accent-600); cursor: pointer; }
     .badge { display: inline-flex; align-items: center; gap: 4px; }
     .log-box {
       background: var(--color-background-secondary-default); color: var(--color-text-primary);
@@ -261,26 +256,12 @@
         <button type="button" class="nav-drawer-close ds-close" id="nav-drawer-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <a href="/" class="{{ 'cur' if request.path == '/' }}" {% if request.path == '/' %}aria-current="page"{% endif %}>仪表盘</a>
-      <a href="/mode" class="{{ 'cur' if request.path.startswith('/mode') }}" {% if request.path.startswith('/mode') %}aria-current="page"{% endif %}>模式切换</a>
-      <a href="/trigger" class="{{ 'cur' if request.path.startswith('/trigger') }}" {% if request.path.startswith('/trigger') %}aria-current="page"{% endif %}>手动触发</a>
       <a href="/rules" class="{{ 'cur' if request.path.startswith('/rules') }}" {% if request.path.startswith('/rules') %}aria-current="page"{% endif %}>规则管理</a>
       <a href="/data" class="{{ 'cur' if request.path.startswith('/data') }}" {% if request.path.startswith('/data') %}aria-current="page"{% endif %}>数据查看</a>
       <a href="/reports" class="{{ 'cur' if request.path.startswith('/reports') }}" {% if request.path.startswith('/reports') %}aria-current="page"{% endif %}>报表下载</a>
       <a href="/contacts" class="{{ 'cur' if request.path.startswith('/contacts') }}" {% if request.path.startswith('/contacts') %}aria-current="page"{% endif %}>门店联系人</a>
       <a href="/clear-cache" class="{{ 'cur' if request.path.startswith('/clear-cache') }}" {% if request.path.startswith('/clear-cache') %}aria-current="page"{% endif %} style="color:var(--red);">清理缓存</a>
     </div>
-    <span class="nav-mode">
-      当前模式:
-      {% if mode == 'test' %}
-        <span class="mode-indicator mode-test">测试</span>
-      {% elif mode == 'scheduled' %}
-        <span class="mode-indicator mode-prod">定时等候</span>
-      {% elif mode == 'prod' %}
-        <span class="mode-indicator mode-prod">正式</span>
-      {% else %}
-        <span class="mode-indicator mode-idle">未启动</span>
-      {% endif %}
-    </span>
     <button type="button" class="nav-toggle" id="nav-toggle" aria-label="打开菜单" aria-expanded="false" aria-controls="nav-drawer">
       <span class="nav-toggle-bars" aria-hidden="true">
         <span class="nav-toggle-bar"></span>

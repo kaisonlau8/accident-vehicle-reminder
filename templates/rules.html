@@ -15,11 +15,11 @@
   <p style="color:var(--gray); margin-bottom:12px;">设置发送提醒时是否同步创建飞书待办，不影响原有飞书消息提醒。</p>
   <form method="post" action="/rules/todo-settings" data-antd-loading="正在保存待办配置…">
     <div style="display:flex; flex-wrap:wrap; align-items:center; gap:20px; margin-bottom:12px;">
-      <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:14px;">
+      <label class="checkbox" style="min-height:28px; font-size:14px;">
         <input type="checkbox" name="todo_for_supervisor" value="1" {% if todo_config.todo_for_supervisor %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>
         <span>给督导创建待办</span>
       </label>
-      <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:14px;">
+      <label class="checkbox" style="min-height:28px; font-size:14px;">
         <input type="checkbox" name="todo_for_store" value="1" {% if todo_config.todo_for_store %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>
         <span>给门店联络人创建待办</span>
       </label>

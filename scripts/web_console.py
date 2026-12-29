@@ -209,6 +209,8 @@ contacts_sync_state = {
     "thread": None,
     "stop": False,
     "fired_date": "",
+    "last_export_sig": None,
+    "last_synced_ts": 0.0,
 }
 
 
@@ -345,23 +347,71 @@ def _save_stores_json(data: dict) -> None:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def _contacts_sync_loop() -> None:
+def _contacts_export_sig():
+    export_file = os.getenv("MHERO_CONTACTS_EXPORT_PATH", "").strip()
+    if not export_file:
+        return None
+    try:
+        fp = Path(export_file).expanduser()
+        st = fp.stat()
+        if not fp.is_file():
+            return None
+        return (str(fp), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _contacts_auto_sync_interval() -> int:
+    raw = (os.getenv("CONTACTS_AUTO_SYNC_INTERVAL_SECONDS") or "").strip()
+    try:
+        val = int(raw) if raw else 1800
+    except ValueError:
+        val = 1800
+    return max(60, val)
+
+
+def _auto_sync_contacts_once(*, force: bool = False) -> bool:
+    """后台静默同步门店联系人到 list.xlsx；共享导出文件未变化时跳过冗余写入。"""
+    url = os.getenv("MHERO_CONTACTS_URL", "").strip()
+    export_file = os.getenv("MHERO_CONTACTS_EXPORT_PATH", "").strip()
+    if not (url or export_file):
+        return False
+
+    sig = _contacts_export_sig()
+    if not force and sig is not None and contacts_sync_state.get("last_export_sig") == sig:
+        return False
+
     from bitable_sync import sync_contacts_from_contacts
 
+    sync_contacts_from_contacts(backup=False)
+    contacts_sync_state["last_export_sig"] = sig
+    contacts_sync_state["last_synced_ts"] = time.time()
+    contacts_sync_state["fired_date"] = beijing_now().strftime("%Y-%m-%d")
+    return True
+
+
+def _contacts_sync_loop() -> None:
+    interval = _contacts_auto_sync_interval()
     while not contacts_sync_state["stop"]:
-        now = beijing_now()
-        now_str = now.strftime("%H:%M")
-        today = now.strftime("%Y-%m-%d")
-        if now_str == "00:00" and contacts_sync_state.get("fired_date") != today:
+        now_ts = time.time()
+        sig = _contacts_export_sig()
+        sig_changed = sig is not None and contacts_sync_state.get("last_export_sig") != sig
+        due_by_interval = (now_ts - float(contacts_sync_state.get("last_synced_ts") or 0.0)) >= interval
+        if sig_changed or due_by_interval:
             try:
-                sync_contacts_from_contacts()
+                _auto_sync_contacts_once(force=False)
             except Exception as exc:
-                print(f"[ERROR] 00:00 联系人同步异常: {exc}")
-            contacts_sync_state["fired_date"] = today
+                print(f"[ERROR] 后台静默同步联系人异常: {exc}")
+                contacts_sync_state["last_synced_ts"] = time.time()
         time.sleep(30)
 
 
 def _start_contacts_sync_watchdog() -> None:
+    if not (
+        os.getenv("MHERO_CONTACTS_URL", "").strip()
+        or os.getenv("MHERO_CONTACTS_EXPORT_PATH", "").strip()
+    ):
+        return
     thread = contacts_sync_state.get("thread")
     if thread and thread.is_alive():
         return
@@ -686,8 +736,6 @@ def reports_download(filename):
 
 @app.route("/contacts")
 def contacts_page():
-    from bitable_sync import load_sync_state
-
     stores_config = load_stores_config()
     stores = stores_config.get("stores", {})
     regions = stores_config.get("regions", {})
@@ -726,57 +774,18 @@ def contacts_page():
                 open_id = cached_open_id(phone)
             national_list.append({"key": key, "phone": phone, "resolved": bool(open_id)})
 
-    sync_ok = request.args.get("sync_ok")
-    sync_message = request.args.get("sync_msg", "")
     return render_template(
         "contacts.html",
         store_list=store_list,
         regions=regions,
         national=national,
         national_list=national_list,
-        sync_state=load_sync_state(),
-        sync_ok=sync_ok == "1",
-        sync_message=sync_message,
     )
-
-
-@app.route("/contacts/sync-bitable", methods=["POST"])
-@app.route("/contacts/sync", methods=["POST"])
-def contacts_sync_bitable():
-    from bitable_sync import sync_contacts_from_contacts
-
-    try:
-        result = sync_contacts_from_contacts()
-        msg = (
-            f"同步成功：同步 {result.get('record_count', 0)} 条，"
-            f"写入门店 {result.get('store_count', 0)} 家"
-        )
-        return redirect(url_for("contacts_page", sync_ok="1", sync_msg=msg))
-    except Exception as exc:
-        return redirect(url_for("contacts_page", sync_ok="0", sync_msg=f"同步失败：{exc}"))
 
 
 @app.route("/clear-cache")
 def clear_cache_page():
     return render_template("clear_cache.html")
-
-
-@app.route("/contacts/upload", methods=["POST"])
-def contacts_upload():
-    if "file" not in request.files:
-        return redirect(url_for("contacts_page"))
-    f = request.files["file"]
-    if f.filename == "" or not f.filename.endswith(".xlsx"):
-        return redirect(url_for("contacts_page"))
-
-    backup = LIST_XLSX.parent / f"list_backup_{beijing_strftime('%Y%m%d%H%M%S')}.xlsx"
-    if LIST_XLSX.exists():
-        import shutil
-
-        shutil.copy2(str(LIST_XLSX), str(backup))
-
-    f.save(str(LIST_XLSX))
-    return redirect(url_for("contacts_page"))
 
 
 @app.route("/contacts/national/add", methods=["POST"])
@@ -1114,6 +1123,7 @@ if __name__ == "__main__":
     parser.add_argument("--host", type=str, default="0.0.0.0", help="监听地址（默认 0.0.0.0）")
     args = parser.parse_args()
 
+    _start_contacts_sync_watchdog()
     saved = _accident_scheduler_flag()
     if _internal_scheduler_disabled():
         if saved.get("enabled"):
@@ -1122,7 +1132,6 @@ if __name__ == "__main__":
             scheduler_state["next_fire"] = _compute_next_fire_label()
         print("Internal scheduler disabled (ACCIDENT_DISABLE_INTERNAL_SCHEDULER=1); cron owns scheduled runs")
     else:
-        _start_contacts_sync_watchdog()
         if saved.get("enabled"):
             _start_accident_scheduler(skip_crawl=bool(saved.get("skip_crawl")))
             print("Accident scheduler restored (10:00 / 17:00)")
