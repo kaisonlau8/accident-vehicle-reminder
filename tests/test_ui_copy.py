@@ -141,3 +141,11 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     for forbidden in ("Playwright", "Chromium", "爬取", ".json", "JSON", "数据中台", "SQLite", "CDP"):
         assert forbidden not in clean
 
+
+def test_topbar_prevents_title_and_userbar_overlap():
+    base_html = (web_console.PLUGIN_ROOT / "templates" / "base.html").read_text(encoding="utf-8")
+    assert ".nav h1 { font: var(--type-headline); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }" in base_html
+    assert ".nav-links { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }" in base_html
+    assert "@media (max-width: 1380px)" in base_html
+    assert ".nav-mode { display: none; }" in base_html
+

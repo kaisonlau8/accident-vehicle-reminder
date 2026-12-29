@@ -460,12 +460,14 @@ a:hover { text-decoration: underline; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: none;
   margin-right: 12px;
   font: var(--type-headline);
   color: var(--ant-color-text);
   white-space: nowrap;
   min-height: 32px;
 }
+.ant-header > .in > h1, .topbar > .in > h1, .nav > .in > h1, .nav > h1 { flex: none; }
 .brand .ai { color: var(--ant-brand); font-size: 18px; }
 .brand:hover { text-decoration: none; color: var(--ant-color-text); }
 /* 品牌 logo 图形（猛士白底顶栏用 logo-blue.png，深/蓝底用 logo-white.png） */
@@ -613,9 +615,16 @@ a:hover { text-decoration: underline; }
   /* 不换行的水平菜单放不下时：无下拉子菜单的菜单自身横向滚动（细滚动条），绝不撑出页面横向滚动；
      带下拉的菜单不滚动（下拉是 absolute 定位，会被滚动容器裁剪），靠 4.5 的间距收紧兜底 */
   .menu:not(:has(.dd)):not(:has(.ant-dropdown)),
-  .ant-menu:not(:has(.dd)):not(:has(.ant-dropdown)) {
+  .ant-menu:not(:has(.dd)):not(:has(.ant-dropdown)),
+  .ant-header > .in > nav:not(.menu):not(.ant-menu) {
+    min-width: 0;
     overflow-x: auto;
-    scrollbar-width: thin;
+    scrollbar-width: none;
+  }
+  .menu:not(:has(.dd)):not(:has(.ant-dropdown))::-webkit-scrollbar,
+  .ant-menu:not(:has(.dd)):not(:has(.ant-dropdown))::-webkit-scrollbar,
+  .ant-header > .in > nav:not(.menu):not(.ant-menu)::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -644,12 +653,12 @@ a:hover { text-decoration: underline; }
 
 /* 中等宽度先收紧内边距，避免顶栏自身溢出（带下拉的菜单不横向滚动，靠这里兜底） */
 @media (max-width: 1080px) {
-  .mi > a, .mi > button { padding: 0 8px; }
+  .mi > a, .mi > button, .ant-menu-item > a, .ant-menu-item > button { padding: 0 8px; }
   .brand { margin-right: 8px; font-size: 15px; }
 }
 @media (max-width: 920px) {
   .ant-menu, .menu { gap: 0; }
-  .mi > a, .mi > button { padding: 0 6px; }
+  .mi > a, .mi > button, .ant-menu-item > a, .ant-menu-item > button { padding: 0 6px; }
 }
 
 /* ---- 4.6 移动端导航（唯一断点 <=860px） ----
