@@ -47,15 +47,22 @@ def _resolve_python_bin() -> Path:
 
 
 PYTHON_BIN = _resolve_python_bin()
-CRAWL_SCRIPT = Path(__file__).resolve().parent / "crawl_maintenance_orders.py"
 
 DEFAULT_TEST_PHONE = os.getenv("ADMIN_MOBILE", "").replace("+86-", "").replace("+86", "")
 
 
-def _scheduler_flag_path() -> Path:
-    from dfmc_browser_utils import get_runtime_dir
+def _resolve_runtime_dir() -> Path:
+    explicit = (os.getenv("ACCIDENT_RUNTIME_DIR") or "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    shared = (os.getenv("DFMC_DMS_SESSION_HOME") or "").strip()
+    if shared:
+        return (Path(shared).expanduser() / ".runtime").resolve()
+    return (PLUGIN_ROOT / ".runtime").resolve()
 
-    return get_runtime_dir(PLUGIN_ROOT) / "accident-scheduler-enabled.json"
+
+def _scheduler_flag_path() -> Path:
+    return _resolve_runtime_dir() / "accident-scheduler-enabled.json"
 
 
 def load_scheduler_flag() -> dict:
@@ -134,50 +141,24 @@ def _find_latest_snapshot() -> dict | None:
         return json.load(f)
 
 
-def _crawl_and_import() -> dict | None:
-    """运行维修工单爬取，然后导入Excel生成JSON。返回导入后的数据dict。"""
-    from dfmc_browser_utils import ensure_cdp_browser_running, get_default_state_file
+def _crawl_and_import(*, force_refresh: bool = False) -> dict | None:
+    """从 DMS 数据中台获取最新维修工单并生成本地评估快照。"""
+    from dms_client import fetch_and_persist_snapshot
 
-    state_file = get_default_state_file(PLUGIN_ROOT)
-
-    # Validate browser (with auto-recovery if state file is missing/stale)
+    print("从 DMS 数据同步控制台获取维修工单数据...")
     try:
-        ensure_cdp_browser_running(state_file)
-    except (FileNotFoundError, RuntimeError) as exc:
-        print(f"[WARN] 无浏览器会话: {exc}。使用最新快照。")
-        return _find_latest_snapshot()
-
-    # 运行爬取
-    python_bin = PYTHON_BIN if PYTHON_BIN.exists() else _resolve_python_bin()
-    print("开始爬取维修工单...")
-    result = subprocess.run(
-        [str(python_bin), str(CRAWL_SCRIPT),
-         "--state-file", str(state_file),
-         "--output-dir", str(OUTPUT_DIR)],
-        capture_output=True, text=True, timeout=600,
-    )
-
-    if result.returncode != 0:
-        err_msg = result.stderr.strip() or result.stdout.strip() or "未知错误"
-        print(f"[ERROR] 爬取失败: {err_msg}")
-        return _find_latest_snapshot()
-
-    # 找最新的爬取Excel
-    xlsx_files = sorted(OUTPUT_DIR.glob("maintenance_orders_*.xlsx"), reverse=True)
-    if not xlsx_files:
-        print("[ERROR] 爬取后未找到Excel文件")
-        return _find_latest_snapshot()
-
-    xlsx_path = str(xlsx_files[0])
-    print(f"导入Excel: {xlsx_path}")
-
-    # 导入Excel生成JSON
-    try:
-        data = import_excel(xlsx_path)
-        print(f"导入完成: {data.get('total_records', 0)} 条记录, {data.get('accident_records', '?')} 条事故车")
+        data = fetch_and_persist_snapshot(
+            force_refresh=force_refresh,
+            max_age_minutes=120.0,
+            data_dir=DATA_DIR,
+        )
+        print(
+            f"数据获取完成: {data.get('total_records', 0)} 条记录"
+            f"（更新时间: {data.get('synced_at') or data.get('snapshot_date', '')}）"
+        )
         return data
     except Exception as exc:
-        print(f"[ERROR] 导入失败: {exc}")
+        print(f"[WARN] 从 DMS 数据同步控制台获取数据失败: {exc}。回退使用最新本地快照。")
         return _find_latest_snapshot()
 
 

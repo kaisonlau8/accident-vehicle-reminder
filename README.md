@@ -1,6 +1,6 @@
 # 事故车维修超期提醒系统
 
-猛士科技服务运营的事故维修进度监控系统。系统从 DMS 爬取近 30 天事故维修工单，按维修状态识别在修车辆，生成门店、区域、全国报表，并通过飞书发送告警和报表。
+猛士科技服务运营的事故维修进度监控系统。系统从 **DMS 数据同步控制台**（数据中台）获取近 30 天事故维修工单，按维修状态识别在修车辆，生成门店、区域、全国报表，并通过飞书发送告警和报表。
 
 > 工具集总览 / 文档地图 / 依赖关系：[m-hero](https://github.com/kaisonlau8/m-hero)
 
@@ -8,7 +8,7 @@
 |----|-----|
 | 本地控制台 | `http://127.0.0.1:9000` |
 | 黄页（本地） | `http://127.0.0.1:9004` |
-| 共享会话 | 与 VIP、区域报表共用 `DFMC_DMS_SESSION_HOME`（见 [docs/shared-browser-session.md](docs/shared-browser-session.md)） |
+| DMS 数据来源 | 从 **DMS 数据同步控制台**（`http://127.0.0.1:9003` / `MHERO_DMS_DATA_DIR`）获取事故维修工单 |
 
 ## 当前口径
 
@@ -82,15 +82,9 @@ ADMIN_MOBILE=13800138000
 
 全国收件人在 Web 控制台的“门店联系人”页面维护，只作用于本系统的区域报表和全国报表，数据写入 `config/stores.json` 的 `national_recipients`。发送优先使用飞书联系人里的 open_id。
 
-### 4. 登录 DMS
+### 4. 启动 Web 控制台
 
-```bash
-./login.sh
-```
-
-浏览器打开 DMS 后，手动完成登录。登录后的浏览器会话会写入 `.runtime/browser-state.json`。
-
-### 5. 启动 Web 控制台
+DMS 登录与工单采集统一由 **DMS 数据同步控制台（`:9003`）** 托管，本系统直接读取数据中台发布的工单数据。
 
 ```bash
 ./run.sh --console
@@ -173,10 +167,9 @@ DMS 爬取步骤按页面真实交互顺序执行：
 ## 数据流
 
 ```text
-DMS 页面
-  -> crawl_maintenance_orders.py
-  -> output/maintenance_orders_YYYY-MM-DD.xlsx
-  -> import_excel.py
+DMS 数据同步控制台 (:9003 / MHERO_DMS_DATA_DIR)
+  -> accident_repair_orders.json
+  -> scripts/dms_client.py
   -> data/repair_orders/repair_orders_YYYY-MM-DD.json
   -> rule_engine.py
   -> report_generator.py

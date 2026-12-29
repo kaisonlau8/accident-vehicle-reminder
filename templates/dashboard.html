@@ -12,18 +12,20 @@
   </div>
   <div class="stat">
     <div class="num" id="skip-crawl-status" style="color:{% if mode == 'scheduled' and skip_crawl %}var(--orange){% elif mode == 'scheduled' %}var(--turquoise){% else %}var(--gray){% endif %};">
-      {% if mode != 'scheduled' %}—{% elif skip_crawl %}使用最新数据{% else %}自动同步{% endif %}
+      {% if mode != 'scheduled' %}—{% elif skip_crawl %}使用当前数据{% else %}自动获取最新{% endif %}
     </div>
-    <div class="label">定时同步策略</div>
+    <div class="label">定时数据策略</div>
   </div>
   <div class="stat">
-    <div class="num" id="browser-status" style="color:{% if keepalive_info.need_login %}var(--orange){% elif browser_ok %}var(--turquoise){% else %}var(--red){% endif %};">
-      {% if keepalive_info.need_login %}需重新登录{% elif browser_ok %}在线{% else %}离线{% endif %}
+    <div class="num" id="hub-status" style="color:{% if hub_info.ready %}var(--turquoise){% else %}var(--orange){% endif %};">
+      {% if hub_info.ready %}就绪{% else %}待更新{% endif %}
     </div>
-    <div class="label">同步会话</div>
+    <div class="label" id="hub-detail">
+      {% if hub_info.synced_at %}更新于 {{ hub_info.synced_at[11:16] }}{% else %}工单数据状态{% endif %}
+    </div>
   </div>
   <div class="stat">
-    <div class="num">{{ snap_info.get('date', '无') }}</div>
+    <div class="num" id="snap-date">{{ snap_info.get('date') or hub_info.get('snapshot_date') or '无' }}</div>
     <div class="label">最新数据日期</div>
   </div>
   <div class="stat">
@@ -41,83 +43,6 @@
     </div>
     <div class="label">任务状态</div>
   </div>
-  <div class="stat">
-    <div class="num" id="keepalive-status" style="color:{% if keepalive_info.need_login %}var(--orange){% elif keepalive_info.running %}var(--turquoise){% else %}var(--red){% endif %};">
-      {% if keepalive_info.need_login %}需重新登录{% elif keepalive_info.running %}已开启{% else %}未开启{% endif %}
-    </div>
-    <div class="label" id="keepalive-detail">
-      {% if keepalive_info.need_login %}
-      请重新完成 DMS 登录
-      {% elif keepalive_info.running and keepalive_info.next_refresh_at_epoch %}
-      下次刷新 {{ keepalive_info.seconds_left }} 秒
-      {% elif keepalive_info.running %}
-      初始化中
-      {% else %}
-      DMS 保活
-      {% endif %}
-    </div>
-  </div>
-</div>
-
-<div class="card">
-  <h2>DMS 同步会话</h2>
-  <div id="browser-detail" style="margin-bottom:12px;">
-    {% if browser %}
-    <div class="ds-collapse" data-ds-title="会话详情">
-    <table style="width:auto;">
-      <thead><tr><th>项目</th><th>状态</th></tr></thead>
-      <tr><td style="width:100px;">会话状态</td><td><span class="badge {% if keepalive_info.need_login %}badge-orange{% elif browser_ok %}badge-green{% else %}badge-red{% endif %}" id="browser-badge">{% if keepalive_info.need_login %}需重新登录{% elif browser_ok %}在线{% else %}离线{% endif %}</span></td></tr>
-      <tr><td>启动时间</td><td>{{ browser.startedAt or '未知' }}</td></tr>
-    </table>
-    </div>
-    {% else %}
-    <p style="color:var(--gray);">尚未建立 DMS 同步会话，请选择登录方式并启动登录。</p>
-    {% endif %}
-  </div>
-
-  <div class="browser-actions">
-    <label for="browser-select" style="font-size:14px;">登录方式:</label>
-    <select id="browser-select" class="ant-select">
-      {% for b in available_browsers %}
-      {% if b.available %}
-      <option value="{{ b.name }}" {% if b.default %}selected{% endif %}>{{ b.label }}（可用）</option>
-      {% else %}
-      <option value="{{ b.name }}" disabled>{{ b.label }}（未安装）</option>
-      {% endif %}
-      {% endfor %}
-    </select>
-    <button type="button" id="btn-launch-browser" class="btn btn-primary" onclick="launchBrowser()">启动登录</button>
-    {% if browser %}
-    <button type="button" id="btn-disconnect-browser" class="btn btn-outline"
-      data-antd-post="/api/browser/disconnect"
-      data-antd-confirm="确认断开当前同步会话？断开后需重新登录 DMS 才能同步数据。"
-      data-antd-loading="正在断开…"
-      data-antd-success="已断开"
-      data-antd-reload="1"
-      onclick="disconnectBrowser()">断开连接</button>
-    {% endif %}
-  </div>
-
-  {% if keepalive_info.need_login %}
-  <p style="color:var(--orange); font-size:13px;">DMS 会话已失效，请在登录窗口重新完成登录。</p>
-  {% elif not browser_ok and browser %}
-  <p style="color:var(--orange); font-size:13px;">同步会话运行中，但 DMS 页面未打开，点击「启动登录」重新打开。</p>
-  {% elif browser_ok %}
-  <p style="color:var(--turquoise); font-size:13px;">同步会话在线，可执行数据同步任务。</p>
-  {% endif %}
-</div>
-
-<div class="card">
-  <h2>DMS 登录监控</h2>
-  <p style="font-size:14px; margin-bottom:8px;">
-    当前：<strong id="session-monitor-status">—</strong>
-    　今日退出：<strong id="session-monitor-count">0</strong>
-    　最近变化：<span id="session-monitor-changed" style="color:var(--gray)">—</span>
-  </p>
-  <div class="table-scroll ds-collapse" data-ds-title="登录事件"><table>
-    <thead><tr><th>时间</th><th>状态</th><th>检查方式</th><th>页面</th></tr></thead>
-    <tbody id="session-monitor-events" data-ds-skeleton><tr><td colspan="4" style="color:var(--gray)"><span id="session-monitor-spin" class="antd-inline-spin" data-inline-spin="small"></span> 加载中</td></tr></tbody>
-  </table></div>
 </div>
 
 {% if task_status.running %}
@@ -136,14 +61,12 @@
 
 <div id="scheduler-status-card"></div>
 
-
-
 {% if snap_info %}
 <div class="card">
   <h2>数据快照 {% if snap_info.date %}<span class="badge badge-blue">{{ snap_info.date }}</span>{% endif %}</h2>
   <div class="grid">
     <div class="stat"><div class="num">{{ snap_info.total_records }}</div><div class="label">总记录数</div></div>
-    <div class="stat"><div class="num">{{ snap_info.accident_records }}</div><div class="label">事故车数</div></div>
+    <div class="stat"><div class="num">{{ snap_info.accident_records }}</div><div class="label">在修事故车</div></div>
     <div class="stat"><div class="num">{{ snap_info.regions }}</div><div class="label">区域数</div></div>
     <div class="stat"><div class="num">{{ snap_info.stores }}</div><div class="label">门店数</div></div>
   </div>
@@ -185,98 +108,23 @@
 {% endblock %}
 {% block scripts %}
 <script>
-let keepaliveNextRefreshEpoch = {{ keepalive_info.next_refresh_at_epoch or 0 }};
-let keepaliveRunning = {{ 'true' if keepalive_info.running else 'false' }};
-let keepaliveNeedLogin = {{ 'true' if keepalive_info.need_login else 'false' }};
-
-function renderKeepaliveStatus() {
-  var statusEl = document.getElementById('keepalive-status');
-  var detailEl = document.getElementById('keepalive-detail');
-  if (!statusEl || !detailEl) return;
-
-  if (keepaliveNeedLogin) {
-    statusEl.textContent = '需重新登录';
-    statusEl.style.color = 'var(--orange)';
-    detailEl.textContent = '请重新完成 DMS 登录';
-    return;
-  }
-
-  if (!keepaliveRunning) {
-    statusEl.textContent = '未开启';
-    statusEl.style.color = 'var(--red)';
-    detailEl.textContent = 'DMS 保活';
-    return;
-  }
-
-  if (!keepaliveNextRefreshEpoch) {
-    statusEl.textContent = '已开启';
-    statusEl.style.color = 'var(--turquoise)';
-    detailEl.textContent = '初始化中';
-    return;
-  }
-
-  var nowEpoch = Math.floor(Date.now() / 1000);
-  var secondsLeft = Math.max(keepaliveNextRefreshEpoch - nowEpoch, 0);
-  statusEl.textContent = '已开启';
-  statusEl.style.color = 'var(--turquoise)';
-  detailEl.textContent = '下次刷新 ' + secondsLeft + ' 秒';
-}
-
-function clearMonitorSpin() {
-  var spinEl = document.getElementById('session-monitor-spin');
-  if (spinEl && spinEl._antdSpinRoot) {
-    spinEl._antdSpinRoot.unmount();
-    spinEl._antdSpinRoot = null;
-  }
-}
-
-function renderSessionMonitor(m) {
-  var statusEl = document.getElementById('session-monitor-status');
-  var countEl = document.getElementById('session-monitor-count');
-  var changedEl = document.getElementById('session-monitor-changed');
-  var table = document.getElementById('session-monitor-events');
-  clearMonitorSpin();
-  if (!statusEl || !m) return;
-  var labels = {logged_in:'已登录', logged_out:'退出登录', missing:'未打开页面', offline:'会话离线', other:'其他'};
-  var sourceLabels = {watchdog:'定时巡检', poll:'状态检查', 'hard-refresh':'会话保活', keepalive:'会话保活'};
-  var status = (m.current && m.current.status) || 'other';
-  statusEl.textContent = labels[status] || status;
-  statusEl.style.color = status === 'logged_out' ? 'var(--orange)' : (status === 'logged_in' ? 'var(--turquoise)' : 'var(--gray)');
-  if (countEl) countEl.textContent = (m.today && m.today.logoutEvents) || 0;
-  if (changedEl) changedEl.textContent = m.lastChangeAt || '—';
-  if (table) {
-    var events = (m.recent || []).slice().reverse();
-    table.innerHTML = events.length ? events.map(function (e) {
-      var page = (e.title || (e.status === 'logged_in' ? 'DMS 系统' : '—')).slice(0, 48);
-      var src = sourceLabels[e.source] || '状态检查';
-      return '<tr><td>' + (e.at || '') + '</td><td>' + (labels[e.status] || e.status) + '</td><td>' + src + '</td><td>' + page + '</td></tr>';
-    }).join('') : '<tr><td colspan="4" style="color:var(--gray)">尚无记录</td></tr>';
-  }
-}
-
 var statusErrorShown = false;
 function refreshDashboardStatus() {
   return fetch('/api/status').then(r => r.json()).then(d => {
-    keepaliveRunning = !!(d.keepalive_info && d.keepalive_info.running);
-    keepaliveNextRefreshEpoch = d.keepalive_info ? (d.keepalive_info.next_refresh_at_epoch || 0) : 0;
-    keepaliveNeedLogin = !!(d.keepalive_info && d.keepalive_info.need_login);
-    var browserStatus = document.getElementById('browser-status');
-    var badge = document.getElementById('browser-badge');
-    if (browserStatus) {
-      if (keepaliveNeedLogin) {
-        browserStatus.textContent = '需重新登录';
-        browserStatus.style.color = 'var(--orange)';
-      } else {
-        browserStatus.textContent = d.browser_ok ? '在线' : '离线';
-        browserStatus.style.color = d.browser_ok ? 'var(--turquoise)' : 'var(--red)';
-      }
+    var hub = d.dms_hub || {};
+    var hubStatus = document.getElementById('hub-status');
+    var hubDetail = document.getElementById('hub-detail');
+    var snapDate = document.getElementById('snap-date');
+    if (hubStatus) {
+      hubStatus.textContent = hub.ready ? '就绪' : '待更新';
+      hubStatus.style.color = hub.ready ? 'var(--turquoise)' : 'var(--orange)';
     }
-    if (badge) {
-      badge.textContent = keepaliveNeedLogin ? '需重新登录' : (d.browser_ok ? '在线' : '离线');
-      badge.className = 'badge ' + (keepaliveNeedLogin ? 'badge-orange' : (d.browser_ok ? 'badge-green' : 'badge-red'));
+    if (hubDetail) {
+      hubDetail.textContent = hub.synced_at ? ('更新于 ' + String(hub.synced_at).slice(11, 16)) : '工单数据状态';
     }
-    renderKeepaliveStatus();
-    renderSessionMonitor(d.session_monitor || (d.keepalive_info && d.keepalive_info.session_monitor) || {});
+    if (snapDate && d.snapshot_date) {
+      snapDate.textContent = d.snapshot_date;
+    }
 
     var skipEl = document.getElementById('skip-crawl-status');
     if (skipEl) {
@@ -284,10 +132,10 @@ function refreshDashboardStatus() {
         skipEl.textContent = '—';
         skipEl.style.color = 'var(--gray)';
       } else if (d.skip_crawl) {
-        skipEl.textContent = '使用最新数据';
+        skipEl.textContent = '使用当前数据';
         skipEl.style.color = 'var(--orange)';
       } else {
-        skipEl.textContent = '自动同步';
+        skipEl.textContent = '自动获取最新';
         skipEl.style.color = 'var(--turquoise)';
       }
     }
@@ -295,13 +143,13 @@ function refreshDashboardStatus() {
     var card = document.getElementById('scheduler-status-card');
     if (d.mode === 'scheduled') {
       var crawlText = d.skip_crawl
-        ? '<span style="color:var(--orange);">使用最新数据</span>'
-        : '<span style="color:var(--turquoise);">自动同步 DMS</span>';
+        ? '<span style="color:var(--orange);">使用当前数据</span>'
+        : '<span style="color:var(--turquoise);">自动获取最新工单</span>';
       card.innerHTML =
         '<div class="card" style="background: var(--color-notification-success-background); border-color: var(--ant-success-border);">' +
         '<h2>定时等候模式运行中</h2>' +
         '<p style="color:var(--gray);">下一次触发: ' + (d.next_fire || '计算中...') + '</p>' +
-        '<p style="color:var(--gray); font-size:13px;">同步策略: ' + crawlText + '</p>' +
+        '<p style="color:var(--gray); font-size:13px;">数据策略: ' + crawlText + '</p>' +
         '<p style="color:var(--gray); font-size:13px;">10:00 告警+报表 | 17:00 全报表</p>' +
         '<a href="/mode" class="btn btn-danger btn-sm">停止</a>' +
         '</div>';
@@ -309,9 +157,6 @@ function refreshDashboardStatus() {
       card.innerHTML = '';
     }
   }).catch(function () {
-    clearMonitorSpin();
-    var table = document.getElementById('session-monitor-events');
-    if (table) table.innerHTML = '<tr><td colspan="4" style="color:var(--gray)">状态加载失败</td></tr>';
     if (!statusErrorShown && window.AntdFeedback) {
       statusErrorShown = true;
       AntdFeedback.message.error('系统状态加载失败');
@@ -319,56 +164,7 @@ function refreshDashboardStatus() {
   });
 }
 
-// 定时等候状态
-renderKeepaliveStatus();
 refreshDashboardStatus();
-setInterval(renderKeepaliveStatus, 1000);
 setInterval(refreshDashboardStatus, 10000);
-
-// 启动同步会话。Ant Design 可用时换成带 loading 的 Button；否则保留这段 alert 回退。
-function launchBrowser() {
-  var browser = document.getElementById('browser-select').value;
-  fetch('/api/browser/launch', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({browser: browser})
-  }).then(r => r.json()).then(d => {
-    if (d.launched) {
-      alert(d.message || '同步会话已启动，请完成 DMS 登录');
-      location.reload();
-    } else if (d.reused) {
-      alert(d.message || '同步会话已在运行，已连接当前会话');
-      location.reload();
-    } else {
-      alert('启动失败：' + (d.error || '未知错误'));
-    }
-  });
-}
-
-function disconnectBrowser() {
-  if (!confirm('确认断开当前同步会话？断开后需重新登录 DMS 才能同步数据。')) return;
-  fetch('/api/browser/disconnect', {method: 'POST'}).then(r => r.json()).then(d => {
-    location.reload();
-  });
-}
-
-(function () {
-  var button = document.getElementById('btn-launch-browser');
-  if (!button || !window.AntdFeedback) return;
-  var api = AntdFeedback.mountButton(button, function () {
-    var browser = document.getElementById('browser-select').value;
-    AntdFeedback.runAction(api, function () {
-      return AntdFeedback.postJson('/api/browser/launch', { browser: browser }).then(function (data) {
-        if (!data.launched) throw new Error(data.error || '启动失败');
-        AntdFeedback.notify({
-          type: 'success',
-          message: data.reused ? '已连接现有同步会话' : '同步会话已启动',
-          description: data.message || '请完成 DMS 登录',
-        });
-        return data;
-      });
-    }, { loading: '正在启动同步会话…', success: '', reload: true, reloadDelay: 1000 });
-  });
-})();
 </script>
 {% endblock %}

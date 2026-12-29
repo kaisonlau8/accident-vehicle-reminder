@@ -41,15 +41,15 @@ setInterval(function() {
 {% endif %}
 
 <div class="card">
-  <h2>同步 DMS 数据</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">从 DMS 获取最新维修工单并更新数据。</p>
+  <h2>更新维修工单数据</h2>
+  <p style="color:var(--gray); margin-bottom:12px;">获取最新事故维修工单并刷新本地评估数据。</p>
   <button type="button" class="btn btn-primary"
     data-antd-post="/api/crawl"
-    data-antd-loading="正在同步数据…"
-    data-antd-success="数据同步已开始"
+    data-antd-loading="正在更新数据…"
+    data-antd-success="数据更新已开始"
     data-antd-reload="1"
     onclick="fetch('/api/crawl',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.started)location.reload();})">
-    立即同步
+    立即更新
   </button>
 </div>
 

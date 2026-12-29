@@ -21,11 +21,11 @@
   <p style="margin-bottom:8px;">每日 10:00、17:00 自动执行。</p>
   <p style="color:var(--gray);" id="next-fire-info">下一次触发: <span id="next-fire-spin" class="antd-inline-spin" data-inline-spin="small"></span></p>
   <p style="margin-bottom:12px;">
-    同步策略:
+    数据策略:
     {% if skip_crawl %}
-      <span style="color:var(--orange); font-weight:600;">使用最新数据</span>
+      <span style="color:var(--orange); font-weight:600;">使用当前数据</span>
     {% else %}
-      <span style="color:var(--turquoise); font-weight:600;">自动同步 DMS</span>
+      <span style="color:var(--turquoise); font-weight:600;">自动获取最新工单</span>
     {% endif %}
   </p>
   <form method="post" action="/mode" data-antd-loading="正在停止定时等候…">

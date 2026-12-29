@@ -21,24 +21,14 @@ def main():
         print("✅ 虚拟环境创建完成")
 
     pip = str(VENV_DIR / "bin" / "pip")
-    python_bin = str(VENV_DIR / "bin" / "python3")
     print("安装依赖...")
     subprocess.check_call([pip, "install", "-r", str(REQUIREMENTS)])
     print("✅ 依赖安装完成")
 
-    print("安装 Playwright 浏览器...")
-    subprocess.check_call([python_bin, "-m", "playwright", "install", "chromium"])
-    print("✅ Playwright Chromium 安装完成")
-
     print("\n使用方式:")
-    print(f"  {VENV_DIR}/bin/python {BASE_DIR}/scripts/reminder_pipeline.py --import-xlsx <path>")
-    print(f"  {VENV_DIR}/bin/python {BASE_DIR}/scripts/reminder_pipeline.py --import-xlsx <path> --dry-run")
+    print(f"  {VENV_DIR}/bin/python {BASE_DIR}/scripts/web_console.py --host 127.0.0.1 --port 9000")
     print(f"  {VENV_DIR}/bin/python {BASE_DIR}/scripts/scheduler.py --morning")
-    print(f"  {VENV_DIR}/bin/python {BASE_DIR}/scripts/scheduler.py --now")
-    print(f"\nDMS爬取方式:")
-    print(f"  {BASE_DIR}/scripts/open_browser_for_login.sh   # 先登录")
-    print(f"  {BASE_DIR}/scripts/crawl_maintenance_orders.sh  # 爬取维修工单")
-    print(f"  {BASE_DIR}/scripts/keepalive_browser.sh          # 保活(5分钟刷新)")
+    print(f"  {VENV_DIR}/bin/python {BASE_DIR}/scripts/scheduler.py --evening")
 
 
 if __name__ == "__main__":

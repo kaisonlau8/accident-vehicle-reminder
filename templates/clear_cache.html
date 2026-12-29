@@ -40,7 +40,7 @@
     <div class="checkbox" style="margin-bottom:8px;">
       <input type="checkbox" id="cb-output" name="targets" value="output">
       <label for="cb-output" style="font-size:14px;">
-        <strong>已同步工单原表</strong> — 清理从 DMS 同步的原始工单 Excel
+        <strong>历史工单原表</strong> — 清理本地存档的工单 Excel 文件
       </label>
     </div>
 
@@ -48,13 +48,6 @@
       <input type="checkbox" id="cb-recipients_cache" name="targets" value="recipients_cache">
       <label for="cb-recipients_cache" style="font-size:14px;">
         <strong>联系人匹配缓存</strong> — 清理飞书账号匹配缓存，下次发送时自动重新匹配
-      </label>
-    </div>
-
-    <div class="checkbox" style="margin-bottom:8px;">
-      <input type="checkbox" id="cb-browser_state" name="targets" value="browser_state">
-      <label for="cb-browser_state" style="font-size:14px;">
-        <strong>DMS 同步会话</strong> — 清理后需重新登录 DMS
       </label>
     </div>
 
@@ -75,7 +68,7 @@
 
 <div class="card">
   <h2>快捷操作</h2>
-  <p style="color:var(--gray); margin-bottom:12px;">仅清理测试记录与缓存，保留已同步的工单表与 DMS 同步会话。</p>
+  <p style="color:var(--gray); margin-bottom:12px;">仅清理测试记录与缓存，保留历史工单表。</p>
   <button type="button" id="btn-clear-test" class="btn btn-primary" onclick="clearTestData()" title="告警提醒历史 + 发送记录 + 联系人匹配缓存 + 工单数据快照 + 已生成报表">仅清理测试数据</button>
 </div>
 
