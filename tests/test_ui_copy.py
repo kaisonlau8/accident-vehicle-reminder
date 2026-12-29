@@ -60,19 +60,59 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
         "JSON",
         "SQLite",
         "（系统自动同步）",
+        "定时等候模式运行中",
+        "scheduler-status-card",
+        "由系统定时任务统一调度",
         "▼",
         "▾",
     ):
         assert forbidden not in dash_visible
+    assert "scheduler-status-card" not in dash_html
+    assert "定时等候模式运行中" not in dash_html
     assert "工单数据状态" in dash_visible or "更新于" in dash_visible
     assert "清理缓存" in dash_visible
     assert "已发送" in dash_visible
 
     rules_html = client.get("/rules").get_data(as_text=True)
-    for forbidden in ("Rule 1", "card+file", "current_stage", "→ skip", "daily @", "▼", "▾"):
-        assert forbidden not in rules_html
-    assert "规则 1" in rules_html
-    assert "飞书卡片 + 报表附件" in rules_html
+    rules_visible = rules_html.split("<body", 1)[1].split("<script>", 1)[0]
+    for forbidden in ("Rule 1", "card+file", "current_stage", "→", "daily @", "▼", "▾"):
+        assert forbidden not in rules_visible
+    assert "规则 1" in rules_visible
+    assert "飞书卡片 + 报表附件" in rules_visible
+
+    monkeypatch.setattr(
+        web_console,
+        "_find_latest_snapshot",
+        lambda: {
+            "snapshot_date": "2026-12-29",
+            "total_records": 1,
+            "accident_records": 1,
+            "records": [
+                {
+                    "is_qc_completed": False,
+                    "days_in_shop": 15,
+                    "store_code": "S001",
+                    "store_name": "武汉交付中心",
+                    "region": "华中",
+                    "vin": "LDP91700001",
+                    "vehicle_model": "M817",
+                    "entry_date": "2026-12-14",
+                    "current_stage": "维修中",
+                }
+            ],
+        },
+    )
+    data_html = client.get("/data").get_data(as_text=True)
+    data_visible = data_html.split("<body", 1)[1].split("<script>", 1)[0]
+    for emoji in ("⚠️", "🚨", "🔴", "▼", "▾", "→"):
+        assert emoji not in data_visible
+    assert 'href="#i-warning"' in data_visible
+
+    monkeypatch.setenv("ACCIDENT_DISABLE_INTERNAL_SCHEDULER", "1")
+    monkeypatch.setitem(web_console.scheduler_state, "mode", "scheduled")
+    status_json = client.get("/api/status").get_json()
+    assert "由系统定时任务统一调度" not in status_json["next_fire"]
+    assert "北京时间" in status_json["next_fire"]
 
     edit_html = client.get("/rules/edit/1").get_data(as_text=True)
     assert "编辑规则 1" in edit_html

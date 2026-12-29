@@ -25,13 +25,13 @@
   <div class="form-group">
     <label>分级阈值（天数）</label>
     {% for lv in rule.levels %}
-    <div class="form-row" style="margin-bottom:8px;">
-      <div>
-        <span class="badge badge-{{ lv.color }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg> {{ lv.label }}</span>
+    <div class="form-row" style="margin-bottom:8px; align-items:center;">
+      <div style="min-width:110px;">
+        <span class="badge badge-{{ lv.color }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg>{{ lv.label }}</span>
       </div>
-      <div>
-        <input type="number" name="level_{{ loop.index0 }}_threshold" value="{{ lv.threshold }}" min="1" max="60" style="width:80px;">
-        天
+      <div style="display:inline-flex; align-items:center; gap:6px;">
+        <input type="number" name="level_{{ loop.index0 }}_threshold" value="{{ lv.threshold }}" min="1" max="60" style="width:84px;">
+        <span>天</span>
       </div>
     </div>
     {% endfor %}

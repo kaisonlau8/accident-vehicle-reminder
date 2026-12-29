@@ -5,8 +5,8 @@
 
 {% if not snap_info %}
 <div class="card">
-  <p>暂无工单数据，请先同步数据或导入 Excel。</p>
-  <a href="/trigger" class="btn btn-primary">前往手动触发</a>
+  <p style="color:var(--gray); margin-bottom:12px;">暂无工单数据，请先同步数据或导入 Excel。</p>
+  <a href="/trigger" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>前往手动触发</a>
 </div>
 {% else %}
 
@@ -20,7 +20,7 @@
 
 <div class="card">
   <h2>超期车辆列表（按天数排序）</h2>
-  <p style="color:var(--gray); margin-bottom:8px;">数据日期: {{ snap_info.date }}</p>
+  <p style="color:var(--gray); margin-bottom:12px;">数据日期: {{ snap_info.date }}</p>
   <div class="table-scroll" role="region" aria-label="超期车辆列表（可横向滚动）" tabindex="0"><table data-ds-primary>
     <thead>
       <tr>
@@ -41,9 +41,8 @@
     <tr>
       <td>
         {% if v.level_label %}
-        <span class="badge badge-{{ v.get('level_icon', '').replace('⚠️','yellow').replace('🚨','orange').replace('🔴','red') }}">
-          {{ v.level_icon }} {{ v.level_label }}
-        </span>
+        {% set badge_color = v.get('level_color') or ('red' if v.get('days_in_shop', 0) >= 14 else ('orange' if v.get('days_in_shop', 0) >= 10 else 'yellow')) %}
+        <span class="badge badge-{{ badge_color }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg>{{ v.level_label }}</span>
         {% endif %}
       </td>
       <td>{{ v.store_code }}</td>

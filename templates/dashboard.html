@@ -48,18 +48,16 @@
 {% if task_status.running %}
 <div class="card">
   <h2>当前任务: {{ task_status.task }}</h2>
-  <p style="color:var(--gray);">开始时间: {{ task_status.started_at }}</p>
+  <p style="color:var(--gray); margin-bottom:10px;">开始时间: {{ task_status.started_at }}</p>
   <div class="boardui-scroll log-wrap">
     <div class="log-box boardui-scroll-viewport" id="log-output">{{ task_status.log_lines | join('\n') }}</div>
     <div class="boardui-scroll-edge" aria-hidden="true"><span></span></div>
   </div>
-  <p style="margin-top:8px;">
-    <a href="/trigger" class="btn btn-outline btn-sm">查看详情</a>
+  <p style="margin-top:12px;">
+    <a href="/trigger" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-eye"/></svg>查看详情</a>
   </p>
 </div>
 {% endif %}
-
-<div id="scheduler-status-card"></div>
 
 {% if snap_info %}
 <div class="card">
@@ -101,9 +99,9 @@
 {% endif %}
 
 <div style="display:flex; flex-wrap:wrap; gap:8px;">
-  <a href="/mode" class="btn btn-primary">切换模式</a>
-  <a href="/trigger" class="btn btn-outline">手动触发任务</a>
-  <a href="/data" class="btn btn-outline">查看数据</a>
+  <a href="/mode" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-control"/></svg>切换模式</a>
+  <a href="/trigger" class="btn btn-outline"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>手动触发任务</a>
+  <a href="/data" class="btn btn-outline"><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>查看数据</a>
 </div>
 {% endblock %}
 {% block scripts %}
@@ -138,23 +136,6 @@ function refreshDashboardStatus() {
         skipEl.textContent = '自动获取最新';
         skipEl.style.color = 'var(--turquoise)';
       }
-    }
-
-    var card = document.getElementById('scheduler-status-card');
-    if (d.mode === 'scheduled') {
-      var crawlText = d.skip_crawl
-        ? '<span style="color:var(--orange);">使用当前数据</span>'
-        : '<span style="color:var(--turquoise);">自动获取最新工单</span>';
-      card.innerHTML =
-        '<div class="card" style="background: var(--color-notification-success-background); border-color: var(--ant-success-border);">' +
-        '<h2>定时等候模式运行中</h2>' +
-        '<p style="color:var(--gray);">下一次触发: ' + (d.next_fire || '计算中...') + '</p>' +
-        '<p style="color:var(--gray); font-size:13px;">数据策略: ' + crawlText + '</p>' +
-        '<p style="color:var(--gray); font-size:13px;">10:00 告警+报表 | 17:00 全报表</p>' +
-        '<a href="/mode" class="btn btn-danger btn-sm">停止</a>' +
-        '</div>';
-    } else if (card) {
-      card.innerHTML = '';
     }
   }).catch(function () {
     if (!statusErrorShown && window.AntdFeedback) {

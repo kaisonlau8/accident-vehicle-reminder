@@ -19,7 +19,7 @@
 <div class="card" style="background: var(--color-notification-success-background); border-color: var(--ant-success-border);">
   <h2>定时等候模式运行中</h2>
   <p style="margin-bottom:8px;">每日 10:00、17:00 自动执行。</p>
-  <p style="color:var(--gray);" id="next-fire-info">下一次触发: <span id="next-fire-spin" class="antd-inline-spin" data-inline-spin="small"></span></p>
+  <p style="color:var(--gray); margin-bottom:8px;" id="next-fire-info">下一次触发: <span id="next-fire-spin" class="antd-inline-spin" data-inline-spin="small"></span></p>
   <p style="margin-bottom:12px;">
     数据策略:
     {% if skip_crawl %}
@@ -33,8 +33,6 @@
     <button type="submit" class="btn btn-danger">停止定时等候</button>
   </form>
 </div>
-
-
 {% endif %}
 
 <div class="card">

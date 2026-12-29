@@ -45,7 +45,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
   }
-  var DS_TAIL_RE = /(零售中心|交付服务中心|用户中心|体验中心|服务中心|专属服务群|服务群|战区)$/;
+  var DS_TAIL_RE = /(零售中心|交付服务中心|用户中心|体验中心|服务中心|专属服务群|服务群|售后区域|区域|战区)$/;
   function dsNoBreakTail(value) {
     var html = dsEscapeHtml(value);
     return DS_TAIL_RE.test(html) ? html.replace(DS_TAIL_RE, '<span class="ds-nowrap">$1</span>') : html;
@@ -584,8 +584,9 @@
       if (!external && u.pathname === location.pathname && !a.closest('.ant-pagination')) return;
       var name = external ? 'export' : 'right';
       if (external) { a.target = '_blank'; a.rel = (a.rel + ' noopener').trim().split(/\s+/).filter(function (v,i,x) { return x.indexOf(v) === i; }).join(' '); }
+      var isDangerBtn = a.classList.contains('btn-danger') || a.classList.contains('ant-btn-danger') || a.classList.contains('ant-btn-danger-filled');
       var isBtnWithIcon = (a.classList.contains('ant-btn') || a.classList.contains('btn')) && a.querySelector('svg.ai');
-      if (!isBtnWithIcon && !a.querySelector('use[href="#i-' + name + '"]') && !a.querySelector('use[href="#i-arrow-left"]')) a.appendChild(icon(name, 'ds-link-icon'));
+      if (!isBtnWithIcon && !(isDangerBtn && !external) && !a.querySelector('use[href="#i-' + name + '"]') && !a.querySelector('use[href="#i-arrow-left"]')) a.appendChild(icon(name, 'ds-link-icon'));
       a.classList.add('ds-page-link');
     });
   }

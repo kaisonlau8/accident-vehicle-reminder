@@ -6,7 +6,7 @@
 {% if task_status.running %}
 <div class="card">
   <h2>正在执行: {{ task_status.task }} <span class="antd-inline-spin" data-inline-spin="small"></span></h2>
-  <p style="color:var(--gray);">开始时间: {{ task_status.started_at }}</p>
+  <p style="color:var(--gray); margin-bottom:10px;">开始时间: {{ task_status.started_at }}</p>
   <div class="boardui-scroll log-wrap">
     <div class="log-box boardui-scroll-viewport" id="log-output">{{ task_status.log_lines | join('\n') }}</div>
     <div class="boardui-scroll-edge" aria-hidden="true"><span></span></div>
@@ -31,7 +31,7 @@ setInterval(function() {
 <div class="card">
   <h2>任务已完成: {{ task_status.task }}</h2>
   {% if task_status.result.error %}
-  <p style="color:var(--red);">错误: {{ task_status.result.error }}</p>
+  <p style="color:var(--red); margin-bottom:10px;">错误: {{ task_status.result.error }}</p>
   {% endif %}
   <div class="boardui-scroll log-wrap">
     <div class="log-box boardui-scroll-viewport">{{ task_status.log_lines | join('\n') }}</div>
@@ -106,7 +106,7 @@ setInterval(function() {
 <div class="card">
   <h2>执行正式任务</h2>
   <p style="color:var(--gray); margin-bottom:12px;">按当前规则向对应收件人发送提醒与报表。</p>
-  <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+  <div style="display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;">
     <label class="checkbox"><input type="checkbox" id="skip-crawl-formal"> 使用最新数据</label>
     <button type="button" class="btn btn-primary"
       data-antd-post="/api/run-morning"

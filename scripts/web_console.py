@@ -658,6 +658,7 @@ def data_page():
             if days >= lv["threshold"]:
                 v["level_icon"] = lv["icon"]
                 v["level_label"] = lv["label"]
+                v["level_color"] = lv.get("color", "yellow")
                 break
 
     snap_info = {
@@ -832,7 +833,11 @@ def api_status():
             "task_started": task_status["started_at"],
             "task_log_tail": task_status["log_lines"][-10:] if task_status["log_lines"] else [],
             "alert_vin_count": len(alert_history),
-            "next_fire": scheduler_state.get("next_fire", ""),
+            "next_fire": (
+                _compute_next_fire_label()
+                if (scheduler_state["mode"] == "scheduled" and _internal_scheduler_disabled())
+                else scheduler_state.get("next_fire", "")
+            ),
             "scheduler_started": scheduler_state.get("started_at", ""),
             "skip_crawl": bool(scheduler_state.get("skip_crawl", False)),
         }
@@ -901,13 +906,22 @@ def _accident_scheduler_flag() -> dict:
     return {"enabled": False, "skip_crawl": False}
 
 
+def _compute_next_fire_label() -> str:
+    now_str = beijing_now().strftime("%H:%M")
+    if now_str < "10:00":
+        return f"今天 10:00（北京时间 {now_str}）"
+    if now_str < "17:00":
+        return f"今天 17:00（北京时间 {now_str}）"
+    return f"明天 00:00（北京时间 {now_str}）"
+
+
 def _start_accident_scheduler(skip_crawl: bool = False) -> bool:
     if scheduler_state["mode"] == "scheduled":
         return False
     scheduler_state["mode"] = "scheduled"
     scheduler_state["skip_crawl"] = bool(skip_crawl)
     if _internal_scheduler_disabled():
-        scheduler_state["next_fire"] = "由系统定时任务统一调度（00:00 / 10:00 / 17:00）"
+        scheduler_state["next_fire"] = _compute_next_fire_label()
     else:
         t = threading.Thread(target=_run_scheduler_loop, kwargs={"skip_crawl": skip_crawl}, daemon=True)
         scheduler_state["scheduler_thread"] = t
@@ -1105,7 +1119,7 @@ if __name__ == "__main__":
         if saved.get("enabled"):
             scheduler_state["mode"] = "scheduled"
             scheduler_state["skip_crawl"] = bool(saved.get("skip_crawl"))
-            scheduler_state["next_fire"] = "由系统定时任务统一调度（00:00 / 10:00 / 17:00）"
+            scheduler_state["next_fire"] = _compute_next_fire_label()
         print("Internal scheduler disabled (ACCIDENT_DISABLE_INTERNAL_SCHEDULER=1); cron owns scheduled runs")
     else:
         _start_contacts_sync_watchdog()

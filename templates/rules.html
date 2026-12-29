@@ -42,7 +42,7 @@
       <span class="badge badge-red">禁用</span>
     {% endif %}
   </h2>
-  <p style="color:var(--gray);">{{ rule.description }}</p>
+  <p style="color:var(--gray); margin-bottom:12px;">{{ rule.description }}</p>
 
   <div class="ds-collapse" data-ds-title="规则详情">
   <table style="margin-top:8px;">
@@ -57,20 +57,22 @@
     {% if rule.levels %}
     <tr><td>分级</td>
       <td>
+        <div style="display:flex; flex-wrap:wrap; gap:6px;">
         {% for lv in rule.levels %}
-        <span class="badge badge-{{ lv.color }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg> {{ lv.label }}（≥{{ lv.threshold }}天）</span>
+        <span class="badge badge-{{ lv.color }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg>{{ lv.label }}（≥{{ lv.threshold }}天）</span>
         {% endfor %}
+        </div>
       </td>
     </tr>
     {% endif %}
     {% if rule.get('condition_display') %}
-    <tr><td>过滤条件</td><td>{{ rule.condition_display }} → {{ rule.action_display }}</td></tr>
+    <tr><td>过滤条件</td><td>{{ rule.condition_display }}，{{ rule.action_display }}</td></tr>
     {% endif %}
   </table>
   </div>
 
-  <div style="margin-top:8px;">
-    <a href="/rules/edit/{{ rule.id }}" class="btn btn-outline btn-sm">编辑</a>
+  <div style="margin-top:12px;">
+    <a href="/rules/edit/{{ rule.id }}" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>编辑</a>
   </div>
 </div>
 {% endfor %}

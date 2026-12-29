@@ -1360,7 +1360,7 @@ a:hover { text-decoration: underline; }
 }
 
 /* 尺寸 */
-.ant-btn-sm { height: var(--ant-control-height-sm); padding: 0 10px; border-radius: var(--radius-lg); font: var(--type-caption-1-semibold); line-height: 1; }
+.ant-btn-sm { height: var(--ant-control-height-sm); padding: 0 10px; gap: 4px; border-radius: var(--radius-lg); font: var(--type-caption-1-semibold); line-height: 1; }
 .ant-btn-lg { height: var(--ant-control-height-lg); padding: 0 16px; font: var(--type-headline); line-height: 1; }
 
 /* 图标按钮（正方形）与纯图标对齐 */
@@ -2022,10 +2022,18 @@ details.ant-collapse > summary::after {
   height: 22px;
   flex: none;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23f5f5f5' stroke='%23e8e8e8'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23525252' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 22px 22px;
-  transition: transform .2s var(--ds-motion-ease);
+  transition: transform var(--ds-motion-mid) var(--ds-motion-ease);
+}
+@media (hover: hover) {
+  details.ant-collapse > summary:hover::after {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23eff6ff' stroke='%23bedbff'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23155dfb' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
 }
 details.ant-collapse[open] > summary { border-bottom: 1px solid var(--ant-color-split); border-radius: var(--ant-radius-lg) var(--ant-radius-lg) 0 0; }
-details.ant-collapse[open] > summary::after { transform: rotate(180deg); }
+details.ant-collapse[open] > summary::after {
+  transform: rotate(180deg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='6' fill='%23eff6ff' stroke='%23bedbff'/%3E%3Cpath d='M7.25 9.5 11 13.25 14.75 9.5' fill='none' stroke='%23155dfb' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
 details.ant-collapse > .ant-collapse-content { padding: var(--ant-space-3) var(--ant-space-4); }
 details.ant-collapse.ant-collapse-ghost { border: 0; background: transparent; }
 
@@ -2116,7 +2124,8 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
 .ant-mono-num { font-variant-numeric: tabular-nums; text-align: right; }
 .ant-mt-1 { margin-top: var(--ant-space-1); }  .ant-mt-2 { margin-top: var(--ant-space-2); }
 .ant-mt-3 { margin-top: var(--ant-space-3); }  .ant-mt-4 { margin-top: var(--ant-space-4); }
-.ant-mb-2 { margin-bottom: var(--ant-space-2); } .ant-mb-4 { margin-bottom: var(--ant-space-4); }
+.ant-mb-1 { margin-bottom: var(--ant-space-1); } .ant-mb-2 { margin-bottom: var(--ant-space-2); }
+.ant-mb-3 { margin-bottom: var(--ant-space-3); } .ant-mb-4 { margin-bottom: var(--ant-space-4); }
 .ant-flex { display: flex; flex-wrap: wrap; gap: var(--ant-space-2); align-items: center; min-width: 0; }
 .ant-flex-right { margin-left: auto; }
 .ant-w-100 { width: 100%; }
@@ -2309,13 +2318,13 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
   border: 1px solid var(--ant-color-split);
   border-radius: var(--radius-2-5xl);
   box-shadow: var(--ant-shadow-card);
-  padding: var(--ant-space-4);
+  padding: 20px 24px;
   margin-bottom: var(--ant-space-4);
   min-width: 0;
 }
 .card h2 {
   font: var(--type-headline);
-  padding-bottom: var(--ant-space-2);
+  padding-bottom: var(--ant-space-3);
   margin-bottom: var(--ant-space-3);
   border-bottom: 1px solid var(--ant-color-split);
   display: flex;
@@ -2325,6 +2334,20 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
 }
 .card h2 .muted { font-weight: 400; }
 .card h3 { font-size: var(--ant-font-size-base); margin: 14px 0 6px; }
+.card p, .ant-card-body p {
+  line-height: 1.6;
+  margin-bottom: var(--ant-space-2);
+}
+.card p:last-child, .ant-card-body p:last-child {
+  margin-bottom: 0;
+}
+.card p + .btn, .card p + .ant-btn,
+.ant-card-body p + .btn, .ant-card-body p + .ant-btn {
+  margin-top: var(--ant-space-2);
+}
+.card > .grid:last-child, .ant-card-body > .grid:last-child {
+  margin-bottom: 0;
+}
 
 /* ---- 21.3 统计块（.stat：旧首页/预览页） ---- */
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--ant-space-3); margin-bottom: var(--ant-space-3); }
@@ -2343,7 +2366,7 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
 
 /* ---- 21.5 旧按钮尺寸与导出样式，基础样式见第 7 节 ---- */
 .btn-export { color: var(--ant-color-text); }
-.btn-sm { padding: 0 10px; min-height: var(--ant-control-height-sm); height: var(--ant-control-height-sm); font: var(--type-caption-1-semibold); line-height: 1; }
+.btn-sm { padding: 0 10px; gap: 4px; min-height: var(--ant-control-height-sm); height: var(--ant-control-height-sm); font: var(--type-caption-1-semibold); line-height: 1; }
 
 /* ---- 21.6 筛选表单（旧 form.filters） ---- */
 form.filters { display: flex; gap: var(--ant-space-2) var(--ant-space-3); flex-wrap: wrap; align-items: center; padding: var(--ant-space-2) 0 4px; }
@@ -2963,7 +2986,7 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   line-height: 1.4;
 }
 .ant-modal-body {
-  padding: 20px 24px;
+  padding: 24px;
   font: var(--type-body);
   line-height: 1.6;
 }
@@ -2972,7 +2995,7 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding: 14px 24px;
+  padding: 16px 24px;
   border-top: 1px solid var(--color-separator-border);
 }
 .ant-modal.is-open { opacity: 1; transform: none; }
@@ -3006,9 +3029,13 @@ button.ant-btn:active:not(:disabled):not([disabled]),
 }
 .ds-collapse > .ds-collapse-toggle {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
-  padding: 10px 14px; border: 0; border-radius: inherit;
+  padding: 10px 16px; border: 0; border-radius: inherit;
   background: var(--color-background-primary-default);
   color: var(--color-text-primary); font: var(--type-body-medium); text-align: left; cursor: pointer;
+}
+.ds-collapse > .ds-collapse-toggle[aria-expanded="true"] {
+  border-bottom: 1px solid var(--color-separator-border);
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
 }
 @media (hover: hover) {
   .ds-collapse > .ds-collapse-toggle:hover { background: var(--color-background-primary-hover); }
@@ -3020,7 +3047,30 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   color: var(--color-text-secondary);
   font: var(--type-caption-1);
 }
-.ds-collapse-arrow { margin-left: auto; flex: none; transition: transform .2s; }
+/* 折叠头箭头：与 <select> / details.ant-collapse 统一的 BoardUI 22×22 圆角方块线性箭头 */
+.ds-collapse-arrow {
+  margin-left: auto;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: #f5f5f5;
+  border: 1px solid #e8e8e8;
+  color: var(--color-neutral-600, #525252);
+  transition: transform var(--ds-motion-mid) var(--ds-motion-ease),
+              background-color var(--ds-motion-fast) ease,
+              border-color var(--ds-motion-fast) ease,
+              color var(--ds-motion-fast) ease;
+}
+@media (hover: hover) {
+  .ds-collapse > .ds-collapse-toggle:hover .ds-collapse-arrow,
+  .ds-native-summary:hover .ds-collapse-arrow {
+    background: var(--color-accent-50, #eff6ff);
+    border-color: var(--color-accent-200, #bedbff);
+    color: var(--color-accent-600, #155dfb);
+  }
+}
 /* 折叠头计数徽标只跟标题走（父级 gap 8px），禁止应用级 margin-left:auto 把它推到行中；
    剩余空间只由箭头吃掉，箭头永远在最右。`.ant-collapse-extra` 是右侧操作区，保持原样。 */
 :is(summary, .ds-collapse-toggle, .ant-collapse-header, .ds-native-summary) >
@@ -3037,9 +3087,21 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   .ds-collapse-arrow {
   margin-left: 8px !important;
 }
+/* 紧凑型行内折叠（details.hint / details.hub-inline / details.ant-tooltip-hint）使用 18×18 圆角方块箭头 */
+:is(details.hint, details.hub-inline, details.ant-tooltip-hint) > summary > .ds-collapse-arrow {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  margin-left: 4px !important;
+}
 .ds-collapse-toggle[aria-expanded="true"] .ds-collapse-arrow,
-details[open] > summary > .ds-collapse-arrow { transform: rotate(180deg); }
-.ds-collapse-panel { min-width: 0; padding: 12px; }
+details[open] > summary > .ds-collapse-arrow {
+  transform: rotate(180deg);
+  background: var(--color-accent-50, #eff6ff);
+  border-color: var(--color-accent-200, #bedbff);
+  color: var(--color-accent-600, #155dfb);
+}
+.ds-collapse-panel { min-width: 0; padding: 12px 16px 16px; }
 .ds-collapse-panel[hidden], .ds-close[hidden] { display: none !important; }
 .ds-filter-summary { min-width: 0; font: var(--type-caption-1); color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .ds-filter > .ds-collapse-toggle { display: none; }
@@ -3048,7 +3110,7 @@ details[open] > summary > .ds-collapse-arrow { transform: rotate(180deg); }
 .ds-filter > .ds-collapse-panel { padding: 0; }
 .ds-native-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 .ds-native-summary::-webkit-details-marker { display: none; }
-details > .ds-native-summary::before, details > .ds-native-summary::after,
+details:not(.hint) > .ds-native-summary::before, details > .ds-native-summary::after,
 .ds-native-summary > .ant-collapse-arrow { display: none !important; }
 .ds-collapse-panel { will-change: auto; }
 /* !important 保证应用旧的图标按钮尺寸不覆盖公共热区。保留 hidden 语义。 */
@@ -3063,6 +3125,7 @@ details > .ds-native-summary::before, details > .ds-native-summary::after,
   .ds-close:hover, .ant-notification-notice-close:hover { background: var(--color-background-primary-hover) !important; color: var(--color-text-primary); }
 }
 .ds-link-icon { width: 14px; height: 14px; margin-left: 4px; vertical-align: -.15em; flex: none; }
+:is(.ant-btn, .btn) > .ds-link-icon { margin-left: 0; vertical-align: middle; }
 a.ds-page-link { cursor: pointer; }
 @media (hover: hover) {
   a.ds-page-link:hover { text-decoration: underline; }
