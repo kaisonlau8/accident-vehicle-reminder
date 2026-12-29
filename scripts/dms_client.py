@@ -122,7 +122,7 @@ def _http_post_json(path: str, body: dict[str, Any], *, timeout: float = 600.0) 
             detail = str(err_json.get("error") or err_json.get("message") or "")
         except Exception:
             detail = str(exc)
-        raise RuntimeError(f"数据中台同步失败（HTTP {exc.code}）：{detail or exc.reason}") from exc
+        raise RuntimeError(f"维修工单数据更新失败（HTTP {exc.code}）：{detail or exc.reason}") from exc
 
 
 def request_hub_sync(*, days: int = 30, if_stale_minutes: float = 0.0, timeout: float = 600.0) -> dict[str, Any]:
@@ -214,6 +214,16 @@ def _recompute_for_today(payload: dict[str, Any], today_str: str) -> dict[str, A
     return out
 
 
+def _read_remote_orders() -> dict[str, Any] | None:
+    try:
+        remote = _http_get_json("/api/v1/datasets/accident_repair_orders", timeout=20.0)
+        if isinstance(remote, dict) and isinstance(remote.get("records"), list):
+            return remote
+    except Exception:
+        return None
+    return None
+
+
 def fetch_and_persist_snapshot(
     *,
     force_refresh: bool = False,
@@ -221,29 +231,31 @@ def fetch_and_persist_snapshot(
     days: int = 30,
     data_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """从 DMS 数据中台获取最新事故维修工单并保存本地评估快照。"""
+    """获取最新事故维修工单并保存本地当日评估快照。
+
+    注意：当数据超过新鲜期且 max_age_minutes > 0 时必须同步成功才落盘今日快照，
+    同步失败直接抛出异常，绝不把过期的历史快照伪造重算为今日快照。
+    """
     if force_refresh:
         request_hub_sync(days=days, if_stale_minutes=0.0)
         _CACHE["sig"] = None
+        payload = _read_local_orders() or _read_remote_orders()
+    else:
+        payload = _read_local_orders()
+        if payload is None:
+            payload = _read_remote_orders()
 
-    payload: dict[str, Any] | None = _read_local_orders()
-    if payload is None or (not force_refresh and not _is_fresh(str(payload.get("synced_at") or ""), max_age_minutes)):
-        if not force_refresh and max_age_minutes > 0:
-            try:
-                request_hub_sync(days=days, if_stale_minutes=max_age_minutes)
-                _CACHE["sig"] = None
-                payload = _read_local_orders()
-            except Exception:
-                if payload is None:
-                    raise
-
-    if payload is None:
-        remote = _http_get_json("/api/v1/datasets/accident_repair_orders", timeout=20.0)
-        if isinstance(remote, dict) and isinstance(remote.get("records"), list):
-            payload = remote
+        is_usable = payload is not None and (
+            max_age_minutes <= 0
+            or _is_fresh(str(payload.get("synced_at") or ""), max_age_minutes)
+        )
+        if not is_usable and max_age_minutes > 0:
+            request_hub_sync(days=days, if_stale_minutes=max_age_minutes)
+            _CACHE["sig"] = None
+            payload = _read_local_orders() or _read_remote_orders()
 
     if payload is None:
-        raise RuntimeError("DMS 数据同步控制台中暂无可用的事故维修工单数据")
+        raise RuntimeError("暂无可用的事故维修工单数据")
 
     today_str = beijing_today().strftime("%Y-%m-%d")
     normalized = _recompute_for_today(payload, today_str)

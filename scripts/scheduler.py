@@ -142,10 +142,10 @@ def _find_latest_snapshot() -> dict | None:
 
 
 def _crawl_and_import(*, force_refresh: bool = False) -> dict | None:
-    """从 DMS 数据中台获取最新维修工单并生成本地评估快照。"""
+    """获取最新维修工单并生成本地评估快照。"""
     from dms_client import fetch_and_persist_snapshot
 
-    print("从 DMS 数据同步控制台获取维修工单数据...")
+    print("正在获取最新维修工单数据...")
     try:
         data = fetch_and_persist_snapshot(
             force_refresh=force_refresh,
@@ -158,7 +158,7 @@ def _crawl_and_import(*, force_refresh: bool = False) -> dict | None:
         )
         return data
     except Exception as exc:
-        print(f"[WARN] 从 DMS 数据同步控制台获取数据失败: {exc}。回退使用最新本地快照。")
+        print(f"[WARN] 获取最新维修工单数据失败: {exc}。回退使用最近一次数据快照。")
         return _find_latest_snapshot()
 
 
@@ -354,11 +354,11 @@ if __name__ == "__main__":
     elif args.evening:
         run_evening_reports(xlsx, skip_crawl=skip_crawl)
     else:
-        # 默认：持续运行定时任务（00:00 同步联系人 / 10:00/17:00 自动爬取+告警+报表）
+        # 默认：持续运行定时任务（00:00 同步联系人 / 10:00/17:00 更新工单+告警+报表）
         print("事故车提醒调度器已启动")
-        print("  00:00 — 从「猛士联络人」同步门店联系人")
-        print("  10:00 — 自动爬取 + 超期告警 + 门店/区域报表")
-        print("  17:00 — 自动爬取 + 门店/区域报表 + 全国报表")
+        print("  00:00 — 同步门店联系人")
+        print("  10:00 — 更新工单数据 + 超期告警 + 门店/区域报表")
+        print("  17:00 — 更新工单数据 + 门店/区域报表 + 全国报表")
         print("  按 Ctrl+C 退出")
         print()
 

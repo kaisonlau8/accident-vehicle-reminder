@@ -96,3 +96,8 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     cleared = resp.get_json()["cleared"]
     assert cleared == ["告警提醒历史", "发送记录"]
     assert all(".json" not in item for item in cleared)
+
+    clean = web_console._sanitize_ui_text("Playwright Chromium 爬取 repair_orders_2026.json 数据中台 SQLite CDP")
+    for forbidden in ("Playwright", "Chromium", "爬取", ".json", "JSON", "数据中台", "SQLite", "CDP"):
+        assert forbidden not in clean
+

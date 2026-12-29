@@ -153,14 +153,14 @@ def import_excel(xlsx_path: str) -> dict:
     # Sanity check: warn if data coverage looks suspiciously narrow
     if actual_start == actual_end and len(records) < 50:
         print(f"[WARN] 数据仅覆盖单日 ({actual_start})，共 {len(records)} 条记录")
-        print("  可能爬取时日期范围未被正确设置，建议检查爬取日志")
+        print("  可能导出时日期范围未被正确设置，建议检查数据更新时间")
 
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2, default=str)
 
     print(f"导入完成: {len(records)} 条记录")
     print(f"  事故车: {len(records)} 条 | 跳过非事故: 0 条")
-    print(f"  输出: {output_path}")
+    print(f"  数据日期: {today}")
     return result
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="导入 DMS 维修工单 Excel")

@@ -68,8 +68,10 @@ def run_pipeline(
             return
         print(f"  使用快照: {data.get('snapshot_date')} | {data['total_records']} 条记录")
     else:
-        print("  [ERROR] 请指定 --import-xlsx 或 --skip-crawl")
-        return
+        from dms_client import fetch_and_persist_snapshot
+
+        data = fetch_and_persist_snapshot(max_age_minutes=120.0, data_dir=DATA_DIR)
+        print(f"  更新完成: {data.get('snapshot_date')} | {data['total_records']} 条记录")
 
     # ── Step 2: 规则评估 ─────────────────────────────────────
     print("\n[2/4] 规则评估...")

@@ -212,13 +212,35 @@ contacts_sync_state = {
 }
 
 
+def _sanitize_ui_text(raw: str) -> str:
+    if not raw:
+        return ""
+    text = str(raw)
+    for src, dst in (
+        ("Playwright", "浏览器"),
+        ("playwright", "浏览器"),
+        ("Chromium", "内置浏览器"),
+        ("chromium", "内置浏览器"),
+        ("SQLite", "数据存储"),
+        ("sqlite3", "数据存储"),
+        ("JSON", "结构化数据"),
+        (".json", ""),
+        ("爬虫", "同步程序"),
+        ("爬取", "同步"),
+        ("数据中台", "数据服务"),
+        ("CDP", "会话"),
+    ):
+        text = text.replace(src, dst)
+    return text
+
+
 class _LogCapture:
     def __init__(self, original):
         self.original = original
         self.lines = []
 
     def write(self, text):
-        self.lines.append(text)
+        self.lines.append(_sanitize_ui_text(text))
         task_status["log_lines"] = self.lines[-200:]
         self.original.write(text)
 
@@ -244,8 +266,9 @@ def _run_in_thread(target, name, args=(), kwargs=None):
             result = target(*args, **kwargs)
             task_status["result"] = result
         except Exception as exc:
-            task_status["result"] = {"error": str(exc)}
-            print(f"[ERROR] {exc}")
+            clean = _sanitize_ui_text(str(exc))
+            task_status["result"] = {"error": clean}
+            print(f"[ERROR] {clean}")
         finally:
             sys.stdout = old_stdout
             task_status["running"] = False
