@@ -2,4 +2,7 @@
 {% block title %}通知管理 — 事故车提醒系统{% endblock %}
 {% block content %}
 {{ panel_html|safe }}
+{% if extra_top_html and not extra_top_embedded %}
+<div style="margin-top:16px;">{{ extra_top_html|safe }}</div>
+{% endif %}
 {% endblock %}

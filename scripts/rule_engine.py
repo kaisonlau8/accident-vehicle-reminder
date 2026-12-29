@@ -31,6 +31,9 @@ DEFAULT_TODO_CONFIG = {
     "todo_for_supervisor": False,
     "todo_for_store": True,
 }
+DEFAULT_OVERDUE_THRESHOLDS = [7, 10, 14]
+_LEVEL_COLORS = ("yellow", "orange", "red")
+_LEVEL_ICONS = ("⚠️", "🚨", "🔴")
 
 
 def _parse_bool_flag(value, default: bool) -> bool:
@@ -107,6 +110,249 @@ def save_todo_config(todo_config: dict | None, rules_path: Path | None = None) -
             pass
         raise
     return normalized
+
+
+def _default_overdue_levels() -> list[dict]:
+    return [
+        {
+            "threshold": t,
+            "label": f"{t}天超期",
+            "color": _LEVEL_COLORS[i],
+            "icon": _LEVEL_ICONS[i],
+        }
+        for i, t in enumerate(DEFAULT_OVERDUE_THRESHOLDS)
+    ]
+
+
+def get_overdue_levels(rules: list[dict] | None = None) -> list[dict]:
+    """返回 Rule 1 排序后的 3 级超期阈值列表（缺省回退 7/10/14 天）。"""
+    src = rules if rules is not None else load_rules_config()
+    alert_rule = next((r for r in src if isinstance(r, dict) and r.get("id") == 1), None)
+    raw_levels = (alert_rule or {}).get("levels") or []
+    parsed: list[dict] = []
+    for i, lv in enumerate(raw_levels):
+        if not isinstance(lv, dict):
+            continue
+        try:
+            th = int(lv.get("threshold"))
+        except (TypeError, ValueError):
+            continue
+        if th <= 0:
+            continue
+        parsed.append({
+            "threshold": th,
+            "label": str(lv.get("label") or f"{th}天超期").strip(),
+            "color": str(lv.get("color") or _LEVEL_COLORS[min(i, 2)]),
+            "icon": str(lv.get("icon") or _LEVEL_ICONS[min(i, 2)]),
+        })
+    if not parsed:
+        return _default_overdue_levels()
+    parsed.sort(key=lambda x: x["threshold"])
+    return parsed
+
+
+def load_overdue_thresholds_meta(rules_path: Path | None = None) -> dict:
+    """读取当前 3 级超期阈值及最近修改留痕。"""
+    path = Path(rules_path) if rules_path is not None else (CONFIG_DIR / "rules.json")
+    all_data: dict = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                all_data = loaded
+        except (OSError, ValueError):
+            all_data = {}
+    levels = get_overdue_levels(all_data.get("rules") if isinstance(all_data.get("rules"), list) else None)
+    return {
+        "levels": levels,
+        "thresholds": [lv["threshold"] for lv in levels],
+        "updated_at": str(all_data.get("thresholds_updated_at") or ""),
+        "updated_by": str(all_data.get("thresholds_updated_by") or ""),
+    }
+
+
+def save_overdue_thresholds(
+    thresholds: list[int],
+    *,
+    actor: str = "管理员",
+    rules_path: Path | None = None,
+) -> dict:
+    """校验并原子保存 3 级超期在店天数阈值到 config/rules.json。"""
+    if not isinstance(thresholds, (list, tuple)) or len(thresholds) != 3:
+        raise ValueError("请填写完整的 3 级超期天数阈值")
+    vals: list[int] = []
+    for raw in thresholds:
+        try:
+            v = int(str(raw).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError("超期阈值必须为正整数") from exc
+        if v < 1 or v > 90:
+            raise ValueError("超期阈值范围需在 1 ~ 90 天之间")
+        vals.append(v)
+    if not (vals[0] < vals[1] < vals[2]):
+        raise ValueError("三级超期阈值需严格递增（黄色 < 橙色 < 红色）")
+
+    from time_utils import beijing_strftime
+
+    path = Path(rules_path) if rules_path is not None else (CONFIG_DIR / "rules.json")
+    all_data: dict = {"rules": []}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                all_data = loaded
+        except (OSError, ValueError):
+            all_data = {"rules": []}
+    rules = all_data.get("rules")
+    if not isinstance(rules, list):
+        rules = []
+        all_data["rules"] = rules
+    rule1 = next((r for r in rules if isinstance(r, dict) and r.get("id") == 1), None)
+    if rule1 is None:
+        rule1 = {
+            "id": 1,
+            "name": "事故车超期告警",
+            "description": "事故车进店超期分级跟进提醒",
+            "trigger": "daily",
+            "trigger_time": "10:00",
+            "recipients": ["store_service_manager"],
+            "msg_type": "card",
+            "enabled": True,
+        }
+        rules.insert(0, rule1)
+    rule1["levels"] = [
+        {
+            "threshold": vals[i],
+            "label": f"{vals[i]}天超期",
+            "color": _LEVEL_COLORS[i],
+            "icon": _LEVEL_ICONS[i],
+        }
+        for i in range(3)
+    ]
+    now_str = beijing_strftime("%Y-%m-%d %H:%M:%S")
+    all_data["thresholds_updated_at"] = now_str
+    all_data["thresholds_updated_by"] = str(actor or "管理员").strip() or "管理员"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".rules-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(all_data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    return {
+        "levels": rule1["levels"],
+        "thresholds": vals,
+        "updated_at": now_str,
+        "updated_by": all_data["thresholds_updated_by"],
+    }
+
+
+def sync_rules_json_from_notify_rules(
+    notify_rules: list[dict],
+    *,
+    todo_flags: dict[str, bool] | None = None,
+    actor: str = "管理员",
+    rules_path: Path | None = None,
+) -> None:
+    """将通知管理单一配置同步回 config/rules.json，彻底消除双配置冲突。"""
+    from time_utils import beijing_strftime
+
+    path = Path(rules_path) if rules_path is not None else (CONFIG_DIR / "rules.json")
+    all_data: dict = {"rules": []}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                all_data = loaded
+        except (OSError, ValueError):
+            all_data = {"rules": []}
+
+    if todo_flags is not None:
+        all_data["todo_config"] = normalize_todo_config(todo_flags)
+
+    rules = all_data.get("rules")
+    if isinstance(rules, list) and isinstance(notify_rules, list):
+        by_trigger = {}
+        for nr in notify_rules:
+            if not isinstance(nr, dict):
+                continue
+            tt = str(nr.get("trigger_type") or "").strip()
+            if tt and (tt not in by_trigger or nr.get("enabled")):
+                by_trigger[tt] = nr
+
+        role_map = {
+            "store": "store_service_manager",
+            "supervisor": "supervisor",
+            "national": "national",
+        }
+
+        def _map_roles(nr: dict) -> list[str]:
+            out = []
+            for rk in nr.get("recipient_roles") or []:
+                mapped = role_map.get(str(rk).strip())
+                if mapped and mapped not in out:
+                    out.append(mapped)
+            return out
+
+        r1_src = by_trigger.get("overdue_days")
+        if r1_src is not None:
+            r1 = next((r for r in rules if isinstance(r, dict) and r.get("id") == 1), None)
+            if r1 is not None:
+                r1["enabled"] = bool(r1_src.get("enabled", True))
+                mapped_roles = _map_roles(r1_src)
+                if mapped_roles:
+                    r1["recipients"] = mapped_roles
+                raw_th = (r1_src.get("trigger_params") or {}).get("threshold")
+                levels = r1.get("levels")
+                if raw_th is not None and isinstance(levels, list) and len(levels) >= 2:
+                    try:
+                        th1 = int(raw_th)
+                        th2 = int(levels[1].get("threshold", 10))
+                        if 1 <= th1 < th2:
+                            levels[0]["threshold"] = th1
+                            levels[0]["label"] = f"{th1}天超期"
+                            all_data["thresholds_updated_at"] = beijing_strftime("%Y-%m-%d %H:%M:%S")
+                            all_data["thresholds_updated_by"] = str(actor or "管理员")
+                    except (TypeError, ValueError):
+                        pass
+
+        r3_src = by_trigger.get("store_daily_summary")
+        if r3_src is not None:
+            r3 = next((r for r in rules if isinstance(r, dict) and r.get("id") == 3), None)
+            if r3 is not None:
+                r3["enabled"] = bool(r3_src.get("enabled", True))
+                mapped_roles = _map_roles(r3_src)
+                if mapped_roles:
+                    r3["recipients"] = mapped_roles
+
+        r45_src = by_trigger.get("region_national_report")
+        if r45_src is not None:
+            for rid in (4, 5):
+                rk = next((r for r in rules if isinstance(r, dict) and r.get("id") == rid), None)
+                if rk is not None:
+                    rk["enabled"] = bool(r45_src.get("enabled", True))
+                    mapped_roles = _map_roles(r45_src)
+                    if mapped_roles:
+                        rk["recipients"] = mapped_roles
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".rules-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(all_data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _load_alert_history() -> dict:
@@ -435,7 +681,7 @@ def load_rules_config() -> list[dict]:
         return json.load(f)["rules"]
 
 
-def _as_target(person: dict | None) -> dict | None:
+def _as_target(person: dict | None, *, role: str = "") -> dict | None:
     if not isinstance(person, dict):
         return None
     name = str(person.get("name") or "").strip()
@@ -443,7 +689,11 @@ def _as_target(person: dict | None) -> dict | None:
     open_id = str(person.get("open_id") or "").strip()
     if not phone and not open_id:
         return None
-    return {"name": name, "phone": phone, "open_id": open_id}
+    out = {"name": name, "phone": phone, "open_id": open_id}
+    eff_role = str(role or person.get("role") or "").strip()
+    if eff_role:
+        out["role"] = eff_role
+    return out
 
 
 def _dedupe_targets(people: list) -> list[dict]:
@@ -476,11 +726,12 @@ def _national_targets(store_config: dict) -> list[dict]:
                     "name": str(name),
                     "phone": str(value.get("phone") or "").strip(),
                     "open_id": str(value.get("open_id") or "").strip(),
+                    "role": "national",
                 })
             else:
                 phone = str(value or "").strip()
                 if phone:
-                    people.append({"name": str(name), "phone": phone, "open_id": ""})
+                    people.append({"name": str(name), "phone": phone, "open_id": "", "role": "national"})
     return _dedupe_targets(people)
 
 
@@ -500,7 +751,11 @@ def _store_manager_targets(store_config: dict, store_code: str) -> list[dict]:
     people = list(managers) if isinstance(managers, list) else []
     # 兼容只有单个 service_manager 的旧配置/旧表。
     people.append(store_info.get("service_manager"))
-    targets = _dedupe_targets([person for person in people if _person_reachable(person)])
+    targets = _dedupe_targets([
+        _as_target(person, role="store")
+        for person in people
+        if _person_reachable(person)
+    ])
     if not targets:
         if store_code not in _missing_manager_logged:
             _missing_manager_logged.add(store_code)
@@ -530,12 +785,12 @@ def _store_supervisor_targets(store_config: dict, store_code: str, region_name: 
     """获取门店所属区域督导（优先取门店行上的督导，其次按区域名回退）。"""
     store_info = store_config.get("stores", {}).get(store_code, {})
     candidates = []
-    store_sup = _as_target(store_info.get("supervisor"))
+    store_sup = _as_target(store_info.get("supervisor"), role="supervisor")
     if store_sup:
         candidates.append(store_sup)
     else:
         region_info = _find_region_info(region_name or store_info.get("region", ""), store_config)
-        reg_sup = _as_target(region_info.get("supervisor"))
+        reg_sup = _as_target(region_info.get("supervisor"), role="supervisor")
         if reg_sup:
             candidates.append(reg_sup)
     return _dedupe_targets(candidates)
@@ -545,7 +800,7 @@ def _get_region_recipient_phones(region_name: str, store_config: dict) -> list[d
     """区域报表：该区域督导 + 本系统全国收件人。"""
     region_info = _find_region_info(region_name, store_config)
     people = []
-    sup = _as_target(region_info.get("supervisor"))
+    sup = _as_target(region_info.get("supervisor"), role="supervisor")
     if sup:
         people.append(sup)
     people.extend(_national_targets(store_config))
@@ -561,7 +816,7 @@ def _get_national_recipient_phones(store_config: dict) -> list[dict]:
     for region_info in regions.values():
         if not isinstance(region_info, dict):
             continue
-        sup = _as_target(region_info.get("supervisor"))
+        sup = _as_target(region_info.get("supervisor"), role="supervisor")
         if sup:
             people.append(sup)
     people.extend(_national_targets(store_config))
@@ -651,14 +906,16 @@ def evaluate_rules(
             break
 
     alert_history = _load_alert_history()
-    levels: list[dict] = []
+    levels: list[dict] = get_overdue_levels(rules)
+    t1 = levels[0]["threshold"] if len(levels) >= 1 else 7
+    t2 = levels[1]["threshold"] if len(levels) >= 2 else 10
+    t3 = levels[2]["threshold"] if len(levels) >= 3 else 14
+    national_targets_all = _national_targets(stores_config)
 
-    if alert_rule:
-        levels = alert_rule.get("levels", [])
-
+    if alert_rule and alert_rule.get("enabled", True):
         for rec in records:
             days = rec.get("days_in_shop", -1)
-            if days < 7 or rec.get("is_qc_completed") or rec.get("current_stage") == "已作废":
+            if days < t1 or rec.get("is_qc_completed") or rec.get("current_stage") == "已作废":
                 continue
 
             level = _determine_alert_level(days, levels)
@@ -700,6 +957,7 @@ def evaluate_rules(
                 "current_stage": rec.get("current_stage", ""),
                 "recipient_phones": phones,
                 "supervisor_targets": supervisor_targets,
+                "national_targets": national_targets_all,
                 "msg_type": alert_rule["msg_type"],
                 "message": msg,
                 "alert_count": alert_count,
@@ -732,9 +990,9 @@ def evaluate_rules(
     # Rule 3: 门店报表
     for store_code, vehicles in store_groups.items():
         store_info = stores_config.get("stores", {}).get(store_code, {})
-        count_7d = sum(1 for v in vehicles if 7 <= v.get("days_in_shop", 0) < 10)
-        count_10d = sum(1 for v in vehicles if 10 <= v.get("days_in_shop", 0) < 14)
-        count_14d = sum(1 for v in vehicles if v.get("days_in_shop", 0) >= 14)
+        count_7d = sum(1 for v in vehicles if t1 <= v.get("days_in_shop", 0) < t2)
+        count_10d = sum(1 for v in vehicles if t2 <= v.get("days_in_shop", 0) < t3)
+        count_14d = sum(1 for v in vehicles if v.get("days_in_shop", 0) >= t3)
         votes = store_region_votes.get(store_code) or Counter(_directory_region(v, stores_config) for v in vehicles)
         store_region = votes.most_common(1)[0][0]
 
@@ -747,7 +1005,7 @@ def evaluate_rules(
                 "vehicle_model": v.get("vehicle_model", ""),
                 "level": _determine_alert_level(v.get("days_in_shop", 0), levels) if levels else None,
             }
-            for v in vehicles if v.get("days_in_shop", 0) >= 7
+            for v in vehicles if v.get("days_in_shop", 0) >= t1
         ]
 
         results["store_reports"][store_code] = {
@@ -775,17 +1033,17 @@ def evaluate_rules(
             stores_summary.append({
                 "store_name": sr.get("store_name", sv[0].get("store_name", "")),
                 "total": len(sv),
-                "count_7d": sum(1 for v in sv if 7 <= v.get("days_in_shop", 0) < 10),
-                "count_10d": sum(1 for v in sv if 10 <= v.get("days_in_shop", 0) < 14),
-                "count_14d": sum(1 for v in sv if v.get("days_in_shop", 0) >= 14),
+                "count_7d": sum(1 for v in sv if t1 <= v.get("days_in_shop", 0) < t2),
+                "count_10d": sum(1 for v in sv if t2 <= v.get("days_in_shop", 0) < t3),
+                "count_14d": sum(1 for v in sv if v.get("days_in_shop", 0) >= t3),
             })
 
         results["region_reports"][region_name] = {
             "store_count": len(seen_stores),
             "total_vehicles": len(vehicles),
-            "count_7d": sum(1 for v in vehicles if 7 <= v.get("days_in_shop", 0) < 10),
-            "count_10d": sum(1 for v in vehicles if 10 <= v.get("days_in_shop", 0) < 14),
-            "count_14d": sum(1 for v in vehicles if v.get("days_in_shop", 0) >= 14),
+            "count_7d": sum(1 for v in vehicles if t1 <= v.get("days_in_shop", 0) < t2),
+            "count_10d": sum(1 for v in vehicles if t2 <= v.get("days_in_shop", 0) < t3),
+            "count_14d": sum(1 for v in vehicles if v.get("days_in_shop", 0) >= t3),
             "stores_summary": stores_summary,
             "snapshot_date": snapshot_date,
             "date_range": date_range,
@@ -793,9 +1051,9 @@ def evaluate_rules(
         }
 
     # Rule 5: 全国报表
-    count_7d = sum(1 for v in active_records if 7 <= v.get("days_in_shop", 0) < 10)
-    count_10d = sum(1 for v in active_records if 10 <= v.get("days_in_shop", 0) < 14)
-    count_14d = sum(1 for v in active_records if v.get("days_in_shop", 0) >= 14)
+    count_7d = sum(1 for v in active_records if t1 <= v.get("days_in_shop", 0) < t2)
+    count_10d = sum(1 for v in active_records if t2 <= v.get("days_in_shop", 0) < t3)
+    count_14d = sum(1 for v in active_records if v.get("days_in_shop", 0) >= t3)
     total = len(active_records)
 
     total_accident_orders_30d = len(records)

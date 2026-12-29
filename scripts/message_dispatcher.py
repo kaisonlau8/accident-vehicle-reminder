@@ -17,6 +17,7 @@ from feishu_client import (
     resolve_phone_to_open_id,
     send_card_message,
     send_file_message,
+    send_text_message,
     build_alert_card,
     build_store_report_card,
     build_region_report_card,
@@ -196,7 +197,7 @@ def _build_rule1_todo_fields(
 
 
 def _targets(raw) -> list[dict]:
-    """收件人可以是手机号字符串，或 {name, phone, open_id}。"""
+    """收件人可以是手机号字符串，或 {name, phone, open_id[, role]}。"""
     people = []
     for item in raw or []:
         if isinstance(item, str):
@@ -209,12 +210,43 @@ def _targets(raw) -> list[dict]:
         phone = str(item.get("phone") or "").strip()
         open_id = str(item.get("open_id") or "").strip()
         if phone or open_id:
-            people.append({
+            rec = {
                 "name": str(item.get("name") or "").strip(),
                 "phone": phone,
                 "open_id": open_id,
-            })
+            }
+            if item.get("role"):
+                rec["role"] = str(item.get("role")).strip()
+            people.append(rec)
     return people
+
+
+def _filter_targets_by_roles(
+    targets: list[dict],
+    allowed_roles: set[str],
+    *,
+    default_role: str = "",
+) -> list[dict]:
+    if not allowed_roles:
+        return []
+    out: list[dict] = []
+    for t in targets:
+        role = str(t.get("role") or default_role).strip()
+        if not role or role in allowed_roles:
+            out.append(t)
+    return out
+
+
+def _dedupe_target_dicts(targets: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    out: list[dict] = []
+    for t in targets:
+        key = str(t.get("open_id") or t.get("phone") or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+    return out
 
 
 def _resolve_target(target: dict) -> str | None:
@@ -538,8 +570,30 @@ def dispatch_alerts(
             desired_open_ids_by_vin.setdefault(vin, set())
         targets = _targets(alert.get("recipient_phones", []))
         card = build_alert_card(alert)
+        text_msg = ""
+        use_text_msg = False
         summary_store, desc_store, due_date = _build_rule1_todo_fields(alert, snapshot_date or "", role="store")
         if custom_rule is not None and render_template_text is not None:
+            roles_set = set(custom_rule.get("recipient_roles") or [])
+            if not test_mode:
+                routed_targets: list[dict] = []
+                if "store" in roles_set:
+                    for t in targets:
+                        routed_targets.append({**t, "role": "store"})
+                if "supervisor" in roles_set:
+                    for s in _targets(alert.get("supervisor_targets", [])):
+                        routed_targets.append({**s, "role": "supervisor"})
+                if "national" in roles_set:
+                    nat_raw = alert.get("national_targets")
+                    if nat_raw is None:
+                        from rule_engine import _national_targets, load_stores_config
+                        nat_raw = _national_targets(load_stores_config())
+                    for n in _targets(nat_raw):
+                        routed_targets.append({**n, "role": "national"})
+                if custom_rule.get("custom_recipients"):
+                    for cr in _targets(custom_rule["custom_recipients"]):
+                        routed_targets.append({**cr, "role": "custom"})
+                targets = _dedupe_target_dicts(routed_targets)
             ctx = {
                 "门店名称": alert.get("store_name", ""),
                 "门店编码": alert.get("store_code", ""),
@@ -553,21 +607,24 @@ def dispatch_alerts(
                 "超期级别": (alert.get("level") or {}).get("label", "超期"),
                 "快照日期": snapshot_date or "",
             }
-            if custom_rule.get("custom_recipients"):
-                targets.extend(_targets(custom_rule["custom_recipients"]))
             r_title = render_template_text(custom_rule.get("title_template", ""), ctx, system_id="accident")
             r_body = render_template_text(custom_rule.get("body_template", ""), ctx, system_id="accident")
-            if r_title and r_body and build_simple_feishu_card is not None:
+            if custom_rule.get("msg_format") == "text":
+                use_text_msg = True
+                text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+            elif r_title and r_body and build_simple_feishu_card is not None:
                 card = build_simple_feishu_card(r_title, r_body, template="orange", footer="事故车提醒 · HeroClaw")
             r_todo = render_template_text(custom_rule.get("todo_summary_template", ""), ctx, system_id="accident")
             if r_todo:
                 summary_store = r_todo
+            if custom_rule.get("todo_due_time") and len(str(due_date or "")) == 10:
+                due_date = f"{due_date} {custom_rule['todo_due_time']}:00"
 
         for target in targets:
             phone = target.get("phone") or ""
             open_id = _resolve_target(target)
             if not open_id:
-                if vin and create_store_todo:
+                if vin and (create_store_todo or create_supervisor_todo):
                     failed_resolution_vins.add(vin)
                 _log_followup({
                     "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
@@ -577,44 +634,53 @@ def dispatch_alerts(
                 total_failed += 1
                 continue
 
-            if send_im_notify:
-                with heroclaw_context(
-                    scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
-                    rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
-                    recipient_name=target.get("name") or "",
-                    recipient_role="store",
-                    region=alert.get("region") or "",
-                    store_code=alert.get("store_code") or "",
-                    store_name=alert.get("store_name") or "",
-                    biz_key=vin,
-                ):
-                    result = send_card_message(open_id, card)
-                success = result is not None
-            else:
-                success = True
-
-            task_guid = ""
-            todo_action = ""
-            todo_error = ""
-
-            if allow_todo and vin:
-                if create_store_todo:
-                    desired_open_ids_by_vin[vin].add(open_id)
-                    task_guid, todo_action, todo_error = _upsert_for_recipient(
-                        vin=vin,
-                        alert=alert,
-                        open_id=open_id,
-                        role="store",
-                        summary=summary_store,
-                        description=desc_store,
-                        due_date=due_date,
-                    )
+            raw_role = str(target.get("role") or "store").strip()
+            t_role = "national" if raw_role == "custom" else raw_role
+            with heroclaw_context(
+                system_id="accident",
+                scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
+                rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
+                recipient_name=target.get("name") or "",
+                recipient_role=t_role,
+                region=alert.get("region") or "",
+                store_code=alert.get("store_code") or "",
+                store_name=alert.get("store_name") or "",
+                biz_key=vin,
+            ):
+                if send_im_notify:
+                    result = send_text_message(open_id, text_msg) if use_text_msg else send_card_message(open_id, card)
+                    success = result is not None
                 else:
-                    todo_action = "disabled_by_config"
+                    success = True
+
+                task_guid = ""
+                todo_action = ""
+                todo_error = ""
+
+                if allow_todo and vin:
+                    if custom_rule is not None:
+                        d_mode_eff = str(custom_rule.get("delivery_mode") or "both")
+                        should_todo_target = d_mode_eff in ("todo", "both")
+                    else:
+                        should_todo_target = create_store_todo
+                    if should_todo_target and open_id not in desired_open_ids_by_vin[vin]:
+                        desired_open_ids_by_vin[vin].add(open_id)
+                        todo_role = "supervisor" if raw_role in ("supervisor", "national") else "store"
+                        task_guid, todo_action, todo_error = _upsert_for_recipient(
+                            vin=vin,
+                            alert=alert,
+                            open_id=open_id,
+                            role=todo_role,
+                            summary=summary_store,
+                            description=desc_store,
+                            due_date=due_date,
+                        )
+                    elif not should_todo_target:
+                        todo_action = "disabled_by_config"
+                        todo_skipped += 1
+                elif test_mode:
+                    todo_action = "skipped_test_mode"
                     todo_skipped += 1
-            elif test_mode:
-                todo_action = "skipped_test_mode"
-                todo_skipped += 1
 
             log_entry = {
                 "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
@@ -791,7 +857,19 @@ def dispatch_store_reports(
     todo_client=None,
     todo_config: dict | None = None,
 ) -> dict:
-    """发送 Rule 3 门店每日报表（card 摘要 + file Excel；默认仅 IM）。"""
+    """发送 Rule 3 门店每日报表（支持通知管理开关、模板与待办配置）。"""
+    s_rule = None
+    do_notify = True
+    do_todo = False
+    n_store = get_accident_notify_store()
+    if n_store is not None and n_store.path.exists():
+        s_rule = n_store.primary_rule_for_trigger("store_daily_summary")
+        if s_rule is None:
+            return {"total_sent": 0, "total_failed": 0, "disabled_by_notify_rule": True}
+        d_mode = str(s_rule.get("delivery_mode") or "notify")
+        do_notify = d_mode in ("notify", "both")
+        do_todo = d_mode in ("todo", "both")
+
     if dry_run:
         return {"total_sent": 0, "total_failed": 0, "dry_run": True}
 
@@ -799,15 +877,41 @@ def dispatch_store_reports(
     total_failed = 0
     report_todo_client = None
     todo_cfg = _resolve_todo_config(todo_config)
-    if _report_todo_enabled() and not test_mode and _should_create_todo_for_role("store", todo_cfg):
+    if not test_mode and (do_todo or (_report_todo_enabled() and _should_create_todo_for_role("store", todo_cfg))):
         report_todo_client = todo_client if todo_client is not None else _create_todo_client(dry_run=False)
 
     for store_code, report in store_reports.items():
         targets = _targets(report.get("recipient_phones", []))
+        if s_rule is not None and not test_mode:
+            roles_set = set(s_rule.get("recipient_roles") or [])
+            if roles_set and "store" not in roles_set:
+                targets = []
+            if s_rule.get("custom_recipients"):
+                targets.extend(_targets(s_rule["custom_recipients"]))
+            targets = _dedupe_target_dicts(targets)
         if not skip_filter and not report.get("count_7d", 0) and not report.get("count_10d", 0) and not report.get("count_14d", 0):
             continue
 
+        overdue_cnt = int(report.get("count_7d", 0)) + int(report.get("count_10d", 0)) + int(report.get("count_14d", 0))
+        ctx = {
+            "门店名称": report.get("store_name", store_code),
+            "门店编码": store_code,
+            "区域": report.get("region", ""),
+            "快照日期": report.get("snapshot_date", ""),
+            "在修台数": report.get("total", 0),
+            "超期台数": overdue_cnt,
+        }
         card = build_store_report_card(report["store_name"], report)
+        use_text = False
+        text_msg = ""
+        todo_sum = f"事故车门店日报：{report.get('store_name', store_code)}（7天{report.get('count_7d', 0)}/10天{report.get('count_10d', 0)}/14天{report.get('count_14d', 0)}）"
+        if s_rule is not None and render_template_text is not None:
+            r_title = render_template_text(s_rule.get("title_template", ""), ctx, system_id="accident")
+            r_body = render_template_text(s_rule.get("body_template", ""), ctx, system_id="accident")
+            if s_rule.get("msg_format") == "text":
+                use_text = True
+                text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+            todo_sum = render_template_text(s_rule.get("todo_summary_template", ""), ctx, system_id="accident") or todo_sum
         excel_path = (excel_paths or {}).get(store_code)
 
         for target in targets:
@@ -817,27 +921,40 @@ def dispatch_store_reports(
                 total_failed += 1
                 continue
 
-            # 先发 card 摘要
-            result1 = send_card_message(open_id, card)
-            # 再发 Excel 文件
-            result2 = send_file_message(open_id, excel_path) if excel_path else None
+            with heroclaw_context(
+                system_id="accident",
+                scene=(s_rule["name"] if s_rule else "门店每日在修事故车汇总"),
+                rule_id=(s_rule["id"] if s_rule else "accident_store_daily"),
+                recipient_name=target.get("name") or "",
+                recipient_role="store",
+                region=report.get("region") or "",
+                store_code=store_code,
+                store_name=report.get("store_name") or "",
+                biz_key=f"store-daily:{store_code}:{report.get('snapshot_date', '')}",
+            ):
+                if do_notify:
+                    result1 = send_text_message(open_id, text_msg) if use_text else send_card_message(open_id, card)
+                    result2 = send_file_message(open_id, excel_path) if excel_path else None
+                    sent = result1 is not None
+                else:
+                    result2 = None
+                    sent = True
 
-            sent = result1 is not None
+                task_guid = ""
+                todo_action = ""
+                if report_todo_client is not None:
+                    task_guid, todo_action = _maybe_create_report_todo(
+                        report_todo_client,
+                        rule_id=3,
+                        scope=store_code,
+                        summary=todo_sum,
+                        description=f"统计周期：{report.get('date_range', '')}，在修 {report.get('total', 0)} 台",
+                        snapshot_date=report.get("snapshot_date", ""),
+                        open_id=open_id,
+                    )
+
             total_sent += 1 if sent else 0
             total_failed += 1 if not sent else 0
-
-            task_guid = ""
-            todo_action = ""
-            if report_todo_client is not None:
-                task_guid, todo_action = _maybe_create_report_todo(
-                    report_todo_client,
-                    rule_id=3,
-                    scope=store_code,
-                    summary=f"事故车门店日报：{report.get('store_name', store_code)}（7天{report.get('count_7d', 0)}/10天{report.get('count_10d', 0)}/14天{report.get('count_14d', 0)}）",
-                    description=f"统计周期：{report.get('date_range', '')}，在修 {report.get('total', 0)} 台",
-                    snapshot_date=report.get("snapshot_date", ""),
-                    open_id=open_id,
-                )
 
             log_entry = {
                 "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
@@ -865,7 +982,19 @@ def dispatch_region_reports(
     todo_client=None,
     todo_config: dict | None = None,
 ) -> dict:
-    """发送 Rule 4 区域每日报表（card 摘要 + file Excel；默认仅 IM）。"""
+    """发送 Rule 4 区域每日报表（支持通知管理开关、角色过滤与待办配置）。"""
+    rn_rule = None
+    do_notify = True
+    do_todo = False
+    n_store = get_accident_notify_store()
+    if n_store is not None and n_store.path.exists():
+        rn_rule = n_store.primary_rule_for_trigger("region_national_report")
+        if rn_rule is None:
+            return {"total_sent": 0, "total_failed": 0, "disabled_by_notify_rule": True}
+        d_mode = str(rn_rule.get("delivery_mode") or "notify")
+        do_notify = d_mode in ("notify", "both")
+        do_todo = d_mode in ("todo", "both")
+
     if dry_run:
         return {"total_sent": 0, "total_failed": 0, "dry_run": True}
 
@@ -873,15 +1002,38 @@ def dispatch_region_reports(
     total_failed = 0
     report_todo_client = None
     todo_cfg = _resolve_todo_config(todo_config)
-    if _report_todo_enabled() and not test_mode and _should_create_todo_for_role("supervisor", todo_cfg):
+    if not test_mode and (do_todo or (_report_todo_enabled() and _should_create_todo_for_role("supervisor", todo_cfg))):
         report_todo_client = todo_client if todo_client is not None else _create_todo_client(dry_run=False)
 
     for region_name, report in region_reports.items():
         targets = _targets(report.get("recipient_phones", []))
+        if rn_rule is not None and not test_mode:
+            roles_set = set(rn_rule.get("recipient_roles") or [])
+            targets = _filter_targets_by_roles(targets, roles_set)
+            if rn_rule.get("custom_recipients"):
+                targets.extend(_targets(rn_rule["custom_recipients"]))
+            targets = _dedupe_target_dicts(targets)
         if not skip_filter and not report.get("count_7d", 0) and not report.get("count_10d", 0) and not report.get("count_14d", 0):
             continue
 
+        overdue_cnt = int(report.get("count_7d", 0)) + int(report.get("count_10d", 0)) + int(report.get("count_14d", 0))
+        ctx = {
+            "区域": region_name,
+            "快照日期": report.get("snapshot_date", ""),
+            "在修台数": report.get("total_vehicles", 0),
+            "超期台数": overdue_cnt,
+        }
         card = build_region_report_card(region_name, report)
+        use_text = False
+        text_msg = ""
+        todo_sum = f"事故车区域日报：{region_name}（7天{report.get('count_7d', 0)}/10天{report.get('count_10d', 0)}/14天{report.get('count_14d', 0)}）"
+        if rn_rule is not None and render_template_text is not None:
+            r_title = render_template_text(rn_rule.get("title_template", ""), ctx, system_id="accident")
+            r_body = render_template_text(rn_rule.get("body_template", ""), ctx, system_id="accident")
+            if rn_rule.get("msg_format") == "text":
+                use_text = True
+                text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+            todo_sum = render_template_text(rn_rule.get("todo_summary_template", ""), ctx, system_id="accident") or todo_sum
         excel_path = (excel_paths or {}).get(region_name)
 
         for target in targets:
@@ -891,27 +1043,38 @@ def dispatch_region_reports(
                 total_failed += 1
                 continue
 
-            # 先发 card 摘要
-            result1 = send_card_message(open_id, card)
-            # 再发 Excel 文件
-            result2 = send_file_message(open_id, excel_path) if excel_path else None
+            with heroclaw_context(
+                system_id="accident",
+                scene=(rn_rule["name"] if rn_rule else "区域事故车日报"),
+                rule_id=(rn_rule["id"] if rn_rule else "accident_region_daily"),
+                recipient_name=target.get("name") or "",
+                recipient_role="supervisor",
+                region=region_name,
+                biz_key=f"region-daily:{region_name}:{report.get('snapshot_date', '')}",
+            ):
+                if do_notify:
+                    result1 = send_text_message(open_id, text_msg) if use_text else send_card_message(open_id, card)
+                    result2 = send_file_message(open_id, excel_path) if excel_path else None
+                    sent = result1 is not None
+                else:
+                    result2 = None
+                    sent = True
 
-            sent = result1 is not None
+                task_guid = ""
+                todo_action = ""
+                if report_todo_client is not None:
+                    task_guid, todo_action = _maybe_create_report_todo(
+                        report_todo_client,
+                        rule_id=4,
+                        scope=region_name,
+                        summary=todo_sum,
+                        description=f"统计周期：{report.get('date_range', '')}，在修 {report.get('total_vehicles', 0)} 台",
+                        snapshot_date=report.get("snapshot_date", ""),
+                        open_id=open_id,
+                    )
+
             total_sent += 1 if sent else 0
             total_failed += 1 if not sent else 0
-
-            task_guid = ""
-            todo_action = ""
-            if report_todo_client is not None:
-                task_guid, todo_action = _maybe_create_report_todo(
-                    report_todo_client,
-                    rule_id=4,
-                    scope=region_name,
-                    summary=f"事故车区域日报：{region_name}（7天{report.get('count_7d', 0)}/10天{report.get('count_10d', 0)}/14天{report.get('count_14d', 0)}）",
-                    description=f"统计周期：{report.get('date_range', '')}，在修 {report.get('total_vehicles', 0)} 台",
-                    snapshot_date=report.get("snapshot_date", ""),
-                    open_id=open_id,
-                )
 
             log_entry = {
                 "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
@@ -938,19 +1101,54 @@ def dispatch_national_report(
     todo_client=None,
     todo_config: dict | None = None,
 ) -> dict:
-    """发送 Rule 5 全国每日报表（card 摘要 + file Excel；默认仅 IM）。"""
+    """发送 Rule 5 全国每日报表（支持通知管理开关、角色过滤、额外接收人与待办配置）。"""
+    rn_rule = None
+    do_notify = True
+    do_todo = False
+    n_store = get_accident_notify_store()
+    if n_store is not None and n_store.path.exists():
+        rn_rule = n_store.primary_rule_for_trigger("region_national_report")
+        if rn_rule is None:
+            return {"total_sent": 0, "total_failed": 0, "disabled_by_notify_rule": True}
+        d_mode = str(rn_rule.get("delivery_mode") or "notify")
+        do_notify = d_mode in ("notify", "both")
+        do_todo = d_mode in ("todo", "both")
+
     if dry_run:
         return {"total_sent": 0, "total_failed": 0, "dry_run": True}
 
     targets = _targets(national_data.get("recipient_phones", []))
+    if rn_rule is not None and not test_mode:
+        roles_set = set(rn_rule.get("recipient_roles") or [])
+        targets = _filter_targets_by_roles(targets, roles_set)
+        if rn_rule.get("custom_recipients"):
+            targets.extend(_targets(rn_rule["custom_recipients"]))
+        targets = _dedupe_target_dicts(targets)
     total_sent = 0
     total_failed = 0
     report_todo_client = None
     todo_cfg = _resolve_todo_config(todo_config)
-    if _report_todo_enabled() and not test_mode and _should_create_todo_for_role("supervisor", todo_cfg):
+    if not test_mode and (do_todo or (_report_todo_enabled() and _should_create_todo_for_role("supervisor", todo_cfg))):
         report_todo_client = todo_client if todo_client is not None else _create_todo_client(dry_run=False)
 
+    overdue_cnt = int(national_data.get("count_7d", 0)) + int(national_data.get("count_10d", 0)) + int(national_data.get("count_14d", 0))
+    ctx = {
+        "区域": "全国",
+        "快照日期": national_data.get("snapshot_date", ""),
+        "在修台数": national_data.get("total_vehicles", 0),
+        "超期台数": overdue_cnt,
+    }
     card = build_national_summary_card(national_data)
+    use_text = False
+    text_msg = ""
+    todo_sum = f"事故车全国日报（7天{national_data.get('count_7d', 0)}/10天{national_data.get('count_10d', 0)}/14天{national_data.get('count_14d', 0)}）"
+    if rn_rule is not None and render_template_text is not None:
+        r_title = render_template_text(rn_rule.get("title_template", ""), ctx, system_id="accident")
+        r_body = render_template_text(rn_rule.get("body_template", ""), ctx, system_id="accident")
+        if rn_rule.get("msg_format") == "text":
+            use_text = True
+            text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+        todo_sum = render_template_text(rn_rule.get("todo_summary_template", ""), ctx, system_id="accident") or todo_sum
 
     for target in targets:
         phone = target.get("phone") or ""
@@ -959,27 +1157,38 @@ def dispatch_national_report(
             total_failed += 1
             continue
 
-        # 先发 card 摘要
-        result1 = send_card_message(open_id, card)
-        # 再发 Excel 文件
-        result2 = send_file_message(open_id, excel_path) if excel_path else None
+        with heroclaw_context(
+            system_id="accident",
+            scene=(rn_rule["name"] if rn_rule else "全国事故车日报"),
+            rule_id=(rn_rule["id"] if rn_rule else "accident_region_daily"),
+            recipient_name=target.get("name") or "",
+            recipient_role="national",
+            region="全国",
+            biz_key=f"national-daily:{national_data.get('snapshot_date', '')}",
+        ):
+            if do_notify:
+                result1 = send_text_message(open_id, text_msg) if use_text else send_card_message(open_id, card)
+                result2 = send_file_message(open_id, excel_path) if excel_path else None
+                sent = result1 is not None
+            else:
+                result2 = None
+                sent = True
 
-        sent = result1 is not None
+            task_guid = ""
+            todo_action = ""
+            if report_todo_client is not None:
+                task_guid, todo_action = _maybe_create_report_todo(
+                    report_todo_client,
+                    rule_id=5,
+                    scope="national",
+                    summary=todo_sum,
+                    description=f"统计周期：{national_data.get('date_range', '')}，在修 {national_data.get('total_vehicles', 0)} 台",
+                    snapshot_date=national_data.get("snapshot_date", ""),
+                    open_id=open_id,
+                )
+
         total_sent += 1 if sent else 0
         total_failed += 1 if not sent else 0
-
-        task_guid = ""
-        todo_action = ""
-        if report_todo_client is not None:
-            task_guid, todo_action = _maybe_create_report_todo(
-                report_todo_client,
-                rule_id=5,
-                scope="national",
-                summary=f"事故车全国日报（7天{national_data.get('count_7d', 0)}/10天{national_data.get('count_10d', 0)}/14天{national_data.get('count_14d', 0)}）",
-                description=f"统计周期：{national_data.get('date_range', '')}，在修 {national_data.get('total_vehicles', 0)} 台",
-                snapshot_date=national_data.get("snapshot_date", ""),
-                open_id=open_id,
-            )
 
         log_entry = {
             "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),

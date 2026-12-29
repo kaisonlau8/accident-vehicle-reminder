@@ -73,12 +73,22 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     assert "清理缓存" in dash_visible
     assert "已发送" in dash_visible
 
-    rules_html = client.get("/rules").get_data(as_text=True)
-    rules_visible = rules_html.split("<body", 1)[1].split("<script>", 1)[0]
-    for forbidden in ("Rule 1", "card+file", "current_stage", "→", "daily @", "▼", "▾"):
-        assert forbidden not in rules_visible
-    assert "规则 1" in rules_visible
-    assert "飞书卡片 + 报表附件" in rules_visible
+    r_rules = client.get("/rules")
+    assert r_rules.status_code == 302
+    assert "/notifications" in (r_rules.headers.get("Location") or "")
+
+    r_edit = client.get("/rules/edit/1")
+    assert r_edit.status_code == 302
+    assert "/notifications" in (r_edit.headers.get("Location") or "")
+
+    notif_html = client.get("/notifications").get_data(as_text=True)
+    notif_visible = notif_html.split("<body", 1)[1].split("<script>", 1)[0]
+    for forbidden in ("Rule 1", "card+file", "current_stage", "→", "daily @", "▼", "▾", "SQLite", "JSON", "open_id", "（系统自动同步）"):
+        assert forbidden not in notif_visible
+    assert "超期分级阈值与运行说明" in notif_visible
+    assert "每日 10:00" in notif_visible
+    assert "已作废" in notif_visible
+    assert "管理门店联系人与全国收件人" in notif_visible
 
     monkeypatch.setattr(
         web_console,
@@ -114,10 +124,6 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     assert "由系统定时任务统一调度" not in status_json["next_fire"]
     assert "北京时间" in status_json["next_fire"]
 
-    edit_html = client.get("/rules/edit/1").get_data(as_text=True)
-    assert "编辑规则 1" in edit_html
-    assert "remind_all, supervisor" not in edit_html
-
     clear_html = client.get("/clear-cache").get_data(as_text=True)
     assert "清理缓存" in clear_html
     assert "DMS 同步会话" not in clear_html
@@ -151,10 +157,11 @@ def test_topbar_prevents_title_and_userbar_overlap():
     assert "nav-mode" not in base_html
     assert "当前模式:" not in base_html
     nav_block = base_html.split('<div class="nav-links"', 1)[1].split('<button type="button" class="nav-toggle"', 1)[0]
-    for removed in ('href="/mode"', 'href="/trigger"', "模式切换", "手动触发"):
+    for removed in ('href="/mode"', 'href="/trigger"', 'href="/rules"', "模式切换", "手动触发", "规则管理"):
         assert removed not in nav_block
-    for kept in ("仪表盘", "规则管理", "数据查看", "报表下载", "门店联系人", "清理缓存"):
+    for kept in ("仪表盘", "通知管理", "数据查看", "报表下载", "门店联系人", "清理缓存"):
         assert kept in nav_block
+    assert 'href="/notifications"' in nav_block
     assert 'href="/contacts"' in nav_block
 
 
@@ -202,6 +209,16 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
     import json as _json
     import urllib.request as _urlreq
     import message_dispatcher as _md
+    import rule_engine as _re
+
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "rules.json").write_text(
+        (web_console.PLUGIN_ROOT / "config" / "rules.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_re, "CONFIG_DIR", cfg_dir)
+    monkeypatch.setattr(web_console, "CONFIG_DIR", cfg_dir)
 
     rules_file = tmp_path / "heroclaw_notify_rules.json"
     monkeypatch.setattr(_md, "NOTIFY_RULES_PATH", rules_file)
@@ -213,8 +230,86 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
     assert page.status_code == 200
     html = page.get_data(as_text=True)
     assert "通知管理" in html
+    assert "超期分级阈值与运行说明" in html
+    assert 'id="hc-extra-top-slot"' in html
+    assert html.count('id="acc-thresholds-card"') == 1
     assert 'href="/notifications"' in html
     assert "▼" not in html and "▾" not in html
+
+    # 验证共享模板校验与安全测试发送防群发拦截
+    bad_var = client.post(
+        "/api/notifications/rules",
+        json={
+            "id": "accident_overdue_alert",
+            "name": "非法变量测试",
+            "trigger_type": "overdue_days",
+            "delivery_mode": "notify",
+            "recipient_roles": ["store"],
+            "title_template": "提醒 {不存在变量}",
+            "body_template": "门店 {门店名称}",
+        },
+    )
+    assert bad_var.status_code == 400
+    bad_test = client.post(
+        "/api/notifications/test",
+        json={"rule_id": "accident_overdue_alert", "dry_run": False, "test_phone": ""},
+    )
+    assert bad_test.status_code == 400
+
+    # 验证三级超期阈值 API 校验、保存、恢复默认，以及动态评估生效
+    assert client.post("/api/accident/thresholds", json={"thresholds": [10, 8, 14]}).status_code == 400
+    assert client.post("/api/accident/thresholds", json={"thresholds": [0, 10, 14]}).status_code == 400
+    th_ok = client.post("/api/accident/thresholds", json={"thresholds": [5, 9, 13]})
+    assert th_ok.status_code == 200
+    assert th_ok.get_json()["thresholds"] == [5, 9, 13]
+    assert _re.get_overdue_levels()[0]["threshold"] == 5
+    # 同步回通知规则的 trigger_params.threshold
+    cfg_after_th = client.get("/api/notifications/config").get_json()
+    r_ov = next(r for r in cfg_after_th["rules"] if r["id"] == "accident_overdue_alert")
+    assert int(r_ov["trigger_params"]["threshold"]) == 5
+
+    # 动态阈值立即作用于 evaluate_rules（5 天在店即触发告警）
+    monkeypatch.setattr(_re, "FOLLOWUP_DIR", tmp_path / "fup_eval")
+    monkeypatch.setattr(_re, "ALERT_HISTORY_PATH", tmp_path / "fup_eval" / "alert_history.json")
+    eval_res = _re.evaluate_rules(
+        {
+            "snapshot_date": "2026-12-29",
+            "records": [
+                {
+                    "store_code": "S01",
+                    "store_name": "武汉光谷店",
+                    "vin": "LDP91700005555555",
+                    "vehicle_model": "M817",
+                    "entry_date": "2026-12-24",
+                    "days_in_shop": 5,
+                    "region": "华中区",
+                    "current_stage": "钣金中",
+                    "is_qc_completed": False,
+                }
+            ],
+        },
+        {
+            "stores": {
+                "S01": {
+                    "name": "武汉光谷店",
+                    "region": "华中区",
+                    "service_manager": {"name": "李经理", "open_id": "ou_mgr_01"},
+                    "supervisor": {"name": "张督导", "open_id": "ou_sup_01"},
+                }
+            },
+            "regions": {"华中": {"name": "华中区", "supervisor": {"name": "张督导", "open_id": "ou_sup_01"}}},
+            "national_recipients": {"全国甲": {"open_id": "ou_nat_01"}},
+        },
+        persist_history=False,
+    )
+    assert len(eval_res["alerts"]) == 1
+    assert eval_res["alerts"][0]["level"]["label"] == "5天超期"
+    assert eval_res["alerts"][0]["national_targets"][0]["open_id"] == "ou_nat_01"
+
+    # 恢复默认阈值 7 / 10 / 14
+    th_reset = client.post("/api/accident/thresholds", json={"action": "reset"})
+    assert th_reset.status_code == 200
+    assert th_reset.get_json()["thresholds"] == [7, 10, 14]
 
     # 修改规则为「仅发飞书待办」并定制模板，验证 dispatch_alerts 不再发送 IM 卡片，仅通过 HeroClaw 创建待办
     save_resp = client.post(
@@ -253,9 +348,9 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
             return False
 
     def fake_urlopen(req, timeout=20.0):
-        body = _json.loads(req.data.decode("utf-8"))
+        body = _json.loads(req.data.decode("utf-8")) if req.data else {}
         hc_calls.append((req.full_url, body))
-        return _Resp({"ok": True, "notify_ok": False, "todo_ok": True, "todo_result": {"ok": True, "task_guid": "guid_acc_1", "action": "created"}})
+        return _Resp({"ok": True, "notify_ok": body.get("channel") in ("notify", "both"), "todo_ok": True, "todo_result": {"ok": True, "task_guid": "guid_acc_1", "action": "created"}})
 
     monkeypatch.setenv("MHERO_HEROCLAW_URL", "http://127.0.0.1:9017")
     monkeypatch.setattr(_urlreq, "urlopen", fake_urlopen)
@@ -270,7 +365,9 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
                 "region": "华中区",
                 "days_in_shop": 12,
                 "level": {"label": "10天超期", "color": "orange"},
-                "recipient_phones": [{"name": "李经理", "open_id": "ou_mgr_01"}],
+                "recipient_phones": [{"name": "李经理", "open_id": "ou_mgr_01", "role": "store"}],
+                "supervisor_targets": [{"name": "张督导", "open_id": "ou_sup_01", "role": "supervisor"}],
+                "national_targets": [{"name": "全国甲", "open_id": "ou_nat_01", "role": "national"}],
             }
         ],
         alert_history_path=tmp_path / "hist.json",
@@ -280,4 +377,159 @@ def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path
     assert len(send_bodies) == 1
     assert send_bodies[0]["channel"] == "todo"
     assert send_bodies[0]["todo"]["summary"] == "专项待办：武汉光谷店 01234567"
+    assert send_bodies[0]["store_name"] == "武汉光谷店"
+
+    # 多角色（门店+督导+全国+自定义接收人）双通道发送，且督导待办不重复创建
+    client.post(
+        "/api/notifications/rules",
+        json={
+            "id": "accident_overdue_alert",
+            "name": "全角色双通道告警",
+            "enabled": True,
+            "trigger_type": "overdue_days",
+            "trigger_params": {"threshold": 7},
+            "delivery_mode": "both",
+            "msg_format": "card",
+            "recipient_roles": ["store", "supervisor", "national"],
+            "custom_recipients": [{"name": "特邀跟进", "phone": "13900008888"}],
+            "title_template": "超期提醒 {门店名称}",
+            "body_template": "车架号 {车架号}",
+            "todo_summary_template": "专项待办：{门店名称} {车架号后8位}",
+        },
+    )
+    hc_calls.clear()
+    monkeypatch.setattr(_md, "resolve_phone_to_open_id", lambda phone: f"ou_p_{phone[-4:]}")
+    monkeypatch.setattr(_md.time, "sleep", lambda *_: None)
+    res_multi = _md.dispatch_alerts(
+        [
+            {
+                "vin": "LDP91700009998888",
+                "store_name": "武汉光谷店",
+                "store_code": "S01",
+                "region": "华中区",
+                "days_in_shop": 12,
+                "level": {"label": "10天超期", "color": "orange"},
+                "recipient_phones": [{"name": "李经理", "open_id": "ou_mgr_01", "role": "store"}],
+                "supervisor_targets": [{"name": "张督导", "open_id": "ou_sup_01", "role": "supervisor"}],
+                "national_targets": [{"name": "全国甲", "open_id": "ou_nat_01", "role": "national"}],
+            }
+        ],
+        alert_history_path=tmp_path / "hist_multi.json",
+    )
+    assert res_multi["total_sent"] == 4
+    assert res_multi["todo_created"] == 4
+    multi_todo_oids = [
+        b.get("open_id")
+        for u, b in hc_calls
+        if u.endswith("/api/v1/notify/send") and b.get("channel") == "todo"
+    ]
+    assert set(multi_todo_oids) == {"ou_mgr_01", "ou_sup_01", "ou_nat_01", "ou_p_8888"}
+    assert len(multi_todo_oids) == 4  # 绝不给督导重复创建待办
+
+    # 验证门店日报规则（store_daily_summary）受通知管理控制（文本格式 + 同时创建待办，停用后自动跳过）
+    client.post(
+        "/api/notifications/rules",
+        json={
+            "id": "accident_store_daily",
+            "name": "门店在修汇总文本与待办",
+            "enabled": True,
+            "trigger_type": "store_daily_summary",
+            "delivery_mode": "both",
+            "msg_format": "text",
+            "recipient_roles": ["store"],
+            "title_template": "本店日报 · {门店名称}",
+            "body_template": "在修 {在修台数} 台，超期 {超期台数} 台",
+            "todo_summary_template": "核对日报：{门店名称}（超期{超期台数}台）",
+        },
+    )
+    hc_calls.clear()
+    sr_res = _md.dispatch_store_reports(
+        {
+            "S01": {
+                "store_name": "武汉光谷店",
+                "region": "华中区",
+                "snapshot_date": "2026-12-29",
+                "total": 5,
+                "count_7d": 1,
+                "count_10d": 1,
+                "count_14d": 0,
+                "recipient_phones": [{"name": "李经理", "open_id": "ou_mgr_01", "role": "store"}],
+            }
+        }
+    )
+    assert sr_res["total_sent"] == 1
+    sr_sends = [b for u, b in hc_calls if u.endswith("/api/v1/notify/send")]
+    assert any(b.get("channel") == "notify" and b.get("sub_type") == "text" and "超期 2 台" in b.get("text", "") for b in sr_sends)
+    assert any(b.get("channel") == "todo" and b["todo"]["summary"] == "核对日报：武汉光谷店（超期2台）" for b in sr_sends)
+
+    client.post("/api/notifications/rules/accident_store_daily/toggle", json={"enabled": False})
+    sr_off = _md.dispatch_store_reports({"S01": {"store_name": "武汉光谷店", "count_7d": 1, "recipient_phones": [{"open_id": "ou_mgr_01"}]}})
+    assert sr_off.get("disabled_by_notify_rule") is True
+
+    # 验证区域与全国日报规则按 recipient_roles 过滤督导/全国收件人，并追加 custom_recipients
+    client.post(
+        "/api/notifications/rules",
+        json={
+            "id": "accident_region_daily",
+            "name": "区域日报仅发督导加特邀",
+            "enabled": True,
+            "trigger_type": "region_national_report",
+            "delivery_mode": "notify",
+            "msg_format": "card",
+            "recipient_roles": ["supervisor"],
+            "custom_recipients": [{"name": "特邀经理", "phone": "13900007777"}],
+            "title_template": "区域日报 · {区域}",
+            "body_template": "在修 {在修台数} 台，超期 {超期台数} 台",
+        },
+    )
+    hc_calls.clear()
+    monkeypatch.setattr(_md, "send_file_message", lambda oid, fp: {"message_id": "of_1"})
+    reg_res = _md.dispatch_region_reports(
+        {
+            "华中区": {
+                "region": "华中区",
+                "snapshot_date": "2026-12-29",
+                "total": 8,
+                "count_7d": 2,
+                "count_10d": 1,
+                "count_14d": 0,
+                "recipient_phones": [
+                    {"name": "张督导", "open_id": "ou_sup_01", "role": "supervisor"},
+                    {"name": "全国甲", "open_id": "ou_nat_01", "role": "national"},
+                ],
+            }
+        }
+    )
+    assert reg_res["total_sent"] == 2
+    reg_oids = [b.get("open_id") for u, b in hc_calls if u.endswith("/api/v1/notify/send")]
+    assert set(reg_oids) == {"ou_sup_01", "ou_p_7777"}
+    assert "ou_nat_01" not in reg_oids
+
+    # 验证 /data 页面遵循动态调整后的首级超期阈值（5 天）
+    client.post("/api/accident/thresholds", json={"thresholds": [5, 9, 13]})
+    monkeypatch.setattr(
+        web_console,
+        "_find_latest_snapshot",
+        lambda: {
+            "snapshot_date": "2026-12-29",
+            "total_records": 1,
+            "accident_records": 1,
+            "records": [
+                {
+                    "is_qc_completed": False,
+                    "days_in_shop": 5,
+                    "store_code": "S01",
+                    "store_name": "武汉光谷店",
+                    "region": "华中区",
+                    "vin": "LDP91700005DAY001",
+                    "vehicle_model": "M817",
+                    "entry_date": "2026-12-24",
+                    "current_stage": "钣金中",
+                }
+            ],
+        },
+    )
+    data_5d = client.get("/data").get_data(as_text=True)
+    assert "LDP91700005DAY001" in data_5d
+    assert "5天超期" in data_5d
 

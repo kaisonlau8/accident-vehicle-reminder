@@ -17,26 +17,28 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 try:
-    from mhero_auth.heroclaw import HeroClawClient, is_heroclaw_enabled
+    from mhero_auth.heroclaw import (
+        HeroClawClient,
+        current_heroclaw_context as _ctx_meta,
+        heroclaw_context,
+        is_heroclaw_enabled,
+    )
 except ImportError:  # pragma: no cover
     HeroClawClient = None  # type: ignore[assignment]
     is_heroclaw_enabled = lambda: False  # type: ignore[assignment]
+    _heroclaw_ctx = threading.local()
 
-_heroclaw_ctx = threading.local()
+    @contextmanager
+    def heroclaw_context(**meta):
+        prev = getattr(_heroclaw_ctx, "meta", {})
+        _heroclaw_ctx.meta = {**prev, **{k: v for k, v in meta.items() if v is not None}}
+        try:
+            yield
+        finally:
+            _heroclaw_ctx.meta = prev
 
-
-@contextmanager
-def heroclaw_context(**meta):
-    prev = getattr(_heroclaw_ctx, "meta", {})
-    _heroclaw_ctx.meta = {**prev, **{k: v for k, v in meta.items() if v is not None}}
-    try:
-        yield
-    finally:
-        _heroclaw_ctx.meta = prev
-
-
-def _ctx_meta() -> dict:
-    return dict(getattr(_heroclaw_ctx, "meta", {}) or {})
+    def _ctx_meta() -> dict:
+        return dict(getattr(_heroclaw_ctx, "meta", {}) or {})
 
 BASE_URL = "https://open.feishu.cn/open-apis"
 

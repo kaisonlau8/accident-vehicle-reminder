@@ -256,8 +256,7 @@
         <button type="button" class="nav-drawer-close ds-close" id="nav-drawer-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <a href="/" class="{{ 'cur' if request.path == '/' }}" {% if request.path == '/' %}aria-current="page"{% endif %}>仪表盘</a>
-      <a href="/rules" class="{{ 'cur' if request.path.startswith('/rules') }}" {% if request.path.startswith('/rules') %}aria-current="page"{% endif %}>规则管理</a>
-      <a href="/notifications" class="{{ 'cur' if request.path.startswith('/notifications') }}" {% if request.path.startswith('/notifications') %}aria-current="page"{% endif %}>通知管理</a>
+      <a href="/notifications" class="{{ 'cur' if request.path.startswith('/notifications') or request.path.startswith('/rules') }}" {% if request.path.startswith('/notifications') or request.path.startswith('/rules') %}aria-current="page"{% endif %}>通知管理</a>
       <a href="/data" class="{{ 'cur' if request.path.startswith('/data') }}" {% if request.path.startswith('/data') %}aria-current="page"{% endif %}>数据查看</a>
       <a href="/reports" class="{{ 'cur' if request.path.startswith('/reports') }}" {% if request.path.startswith('/reports') %}aria-current="page"{% endif %}>报表下载</a>
       <a href="/contacts" class="{{ 'cur' if request.path.startswith('/contacts') }}" {% if request.path.startswith('/contacts') %}aria-current="page"{% endif %}>门店联系人</a>
@@ -292,7 +291,7 @@
       }
     </style>
   </noscript>
-  <div class="container"{% if request.path != '/' %} data-ds-back="{{ '/rules' if request.path.startswith('/rules/edit/') else '/' }}" data-ds-back-label="{{ '规则管理' if request.path.startswith('/rules/edit/') else '首页' }}"{% endif %}>
+  <div class="container"{% if request.path != '/' %} data-ds-back="/" data-ds-back-label="首页"{% endif %}>
     {% block content %}{% endblock %}
   </div>
   <footer>猛士科技 · 交付服务部 · 服务运营 · 刘明轩开发</footer>

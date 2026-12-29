@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 from datetime import datetime
+from html import escape
+import inspect
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -47,11 +49,16 @@ from report_generator import (  # noqa: E402
     generate_national_report,
 )
 from rule_engine import (  # noqa: E402
+    DEFAULT_OVERDUE_THRESHOLDS,
     evaluate_rules,
+    get_overdue_levels,
+    load_overdue_thresholds_meta,
     load_rules_config,
     load_stores_config,
     load_todo_config,
+    save_overdue_thresholds,
     save_todo_config,
+    sync_rules_json_from_notify_rules,
 )
 from time_utils import beijing_now, beijing_strftime  # noqa: E402
 
@@ -566,36 +573,8 @@ def healthz():
 
 @app.route("/rules")
 def rules_page():
-    rules = load_rules_config()
-    stores_config = load_stores_config()
-    trigger_labels = {"daily": "每日"}
-    msg_type_labels = {
-        "card+file": "飞书卡片 + 报表附件",
-        "card": "飞书卡片",
-        "file": "报表附件",
-    }
-    condition_labels = {"current_stage == '已作废'": "当前节点为「已作废」"}
-    action_labels = {"skip": "跳过不纳入统计与提醒"}
-    display_rules = []
-    for rule in rules:
-        display_rule = dict(rule)
-        display_rule["recipient_display"] = _format_rule_recipients(rule, stores_config)
-        raw_trigger = str(rule.get("trigger") or "")
-        display_rule["trigger_display"] = trigger_labels.get(raw_trigger, raw_trigger)
-        raw_msg_type = str(rule.get("msg_type") or "")
-        display_rule["msg_type_display"] = msg_type_labels.get(raw_msg_type, raw_msg_type)
-        raw_cond = str(rule.get("condition") or "")
-        display_rule["condition_display"] = condition_labels.get(raw_cond, raw_cond)
-        raw_action = str(rule.get("action") or "")
-        display_rule["action_display"] = action_labels.get(raw_action, raw_action)
-        display_rules.append(display_rule)
-    return render_template(
-        "rules.html",
-        rules=display_rules,
-        todo_config=load_todo_config(),
-        todo_saved=request.args.get("todo_saved") == "1",
-        can_edit=_is_admin_request(),
-    )
+    """旧规则管理入口已合并至统一「通知管理」，保留 302 跳转兼容历史书签。"""
+    return redirect("/notifications", code=302)
 
 
 @app.route("/rules/todo-settings", methods=["POST"])
@@ -603,13 +582,14 @@ def rules_todo_settings():
     denied = _require_admin_guard(as_json=False)
     if denied is not None:
         return denied
-    save_todo_config(
+    saved = save_todo_config(
         {
             "todo_for_supervisor": "todo_for_supervisor" in request.form,
             "todo_for_store": "todo_for_store" in request.form,
         }
     )
-    return redirect(url_for("rules_page", todo_saved="1"), code=303)
+    _sync_notify_store_from_todo_flags(saved)
+    return redirect("/notifications?todo_saved=1", code=303)
 
 
 @app.route("/api/todo-settings", methods=["GET", "POST"])
@@ -628,11 +608,50 @@ def api_todo_settings():
         "todo_for_store": payload.get("todo_for_store", current["todo_for_store"]),
     }
     saved = save_todo_config(merged)
+    _sync_notify_store_from_todo_flags(saved)
     return jsonify({"ok": True, **saved})
+
+
+@app.route("/api/accident/thresholds", methods=["GET", "POST"])
+def api_accident_thresholds():
+    if request.method == "GET":
+        meta = load_overdue_thresholds_meta()
+        return jsonify(
+            {
+                "ok": True,
+                "can_edit": _is_admin_request(),
+                "defaults": list(DEFAULT_OVERDUE_THRESHOLDS),
+                **meta,
+            }
+        )
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "请求参数格式不正确"}), 400
+    actor = _current_notify_actor()
+    if str(payload.get("action") or "").strip().lower() == "reset":
+        target_thresholds = list(DEFAULT_OVERDUE_THRESHOLDS)
+    else:
+        target_thresholds = payload.get("thresholds")
+    try:
+        saved = save_overdue_thresholds(target_thresholds, actor=actor)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    _sync_notify_store_from_threshold(saved["thresholds"][0], actor=actor)
+    return jsonify({"ok": True, "defaults": list(DEFAULT_OVERDUE_THRESHOLDS), **saved})
 
 
 @app.route("/rules/edit/<int:rule_id>", methods=["GET", "POST"])
 def rules_edit(rule_id):
+    if request.method == "GET":
+        return redirect("/notifications", code=302)
+
+    denied = _require_admin_guard(as_json=False)
+    if denied is not None:
+        return denied
+
     rules_path = CONFIG_DIR / "rules.json"
     with open(rules_path, "r", encoding="utf-8") as f:
         all_data = json.load(f)
@@ -640,38 +659,44 @@ def rules_edit(rule_id):
     rules = all_data["rules"]
     rule = next((r for r in rules if r["id"] == rule_id), None)
     if not rule:
-        return redirect(url_for("rules_page"))
+        return redirect("/notifications", code=302)
 
-    if request.method == "POST":
-        rule["name"] = request.form.get("name", rule["name"])
-        rule["description"] = request.form.get("description", rule["description"])
-        rule["enabled"] = request.form.get("enabled", "true") == "true"
+    rule["name"] = request.form.get("name", rule["name"])
+    rule["description"] = request.form.get("description", rule["description"])
+    rule["enabled"] = request.form.get("enabled", "true") == "true"
 
-        if rule_id == 1:
-            for i, lv in enumerate(rule.get("levels", [])):
-                lv["threshold"] = int(request.form.get(f"level_{i}_threshold", lv["threshold"]))
+    if rule_id == 1:
+        for i, lv in enumerate(rule.get("levels", [])):
+            th = int(request.form.get(f"level_{i}_threshold", lv["threshold"]))
+            lv["threshold"] = th
+            lv["label"] = f"{th}天超期"
 
-        if "trigger_times" in rule:
-            times_str = request.form.get("trigger_times", "")
-            rule["trigger_times"] = [t.strip() for t in times_str.split(",") if t.strip()]
-        elif "trigger_time" in rule:
-            rule["trigger_time"] = request.form.get("trigger_time", rule["trigger_time"])
+    if "trigger_times" in rule:
+        times_str = request.form.get("trigger_times", "")
+        rule["trigger_times"] = [t.strip() for t in times_str.split(",") if t.strip()]
+    elif "trigger_time" in rule:
+        rule["trigger_time"] = request.form.get("trigger_time", rule["trigger_time"])
 
-        raw_recipients = request.form.getlist("recipients")
-        parsed_recipients = []
-        for entry in raw_recipients:
-            for item in str(entry).split(","):
-                cleaned = item.strip()
-                if cleaned and cleaned not in parsed_recipients:
-                    parsed_recipients.append(cleaned)
-        rule["recipients"] = parsed_recipients
+    raw_recipients = request.form.getlist("recipients")
+    parsed_recipients = []
+    for entry in raw_recipients:
+        for item in str(entry).split(","):
+            cleaned = item.strip()
+            if cleaned and cleaned not in parsed_recipients:
+                parsed_recipients.append(cleaned)
+    rule["recipients"] = parsed_recipients
 
-        with open(rules_path, "w", encoding="utf-8") as f:
-            json.dump(all_data, f, ensure_ascii=False, indent=2)
+    with open(rules_path, "w", encoding="utf-8") as f:
+        json.dump(all_data, f, ensure_ascii=False, indent=2)
 
-        return redirect(url_for("rules_page"))
+    if rule_id == 1 and rule.get("levels"):
+        _sync_notify_store_from_threshold(
+            int(rule["levels"][0]["threshold"]),
+            enabled=bool(rule["enabled"]),
+            actor=_current_notify_actor(),
+        )
 
-    return render_template("rules_edit.html", rule=rule, rule_id=rule_id)
+    return redirect("/notifications", code=303)
 
 
 @app.route("/trigger")
@@ -697,11 +722,11 @@ def data_page():
 
     records = snapshot.get("records", [])
     active = [r for r in records if not r.get("is_qc_completed")]
-    overdue = [r for r in active if r.get("days_in_shop", 0) >= 7]
+    alert_levels = get_overdue_levels()
+    min_threshold = min((lv["threshold"] for lv in alert_levels), default=7)
+    overdue = [r for r in active if r.get("days_in_shop", 0) >= min_threshold]
     overdue.sort(key=lambda r: r.get("days_in_shop", 0), reverse=True)
 
-    levels = load_rules_config()
-    alert_levels = next((r.get("levels", []) for r in levels if r["id"] == 1), [])
     for v in overdue:
         days = v.get("days_in_shop", 0)
         for lv in reversed(alert_levels):
@@ -1116,6 +1141,13 @@ def _import_only(xlsx_path: str):
 
 
 # ── HeroClaw 通知管理统一模块 ──────────────────────────────────
+_syncing_accident_config = threading.local()
+
+
+def _in_accident_config_sync() -> bool:
+    return bool(getattr(_syncing_accident_config, "active", False))
+
+
 def _current_notify_actor() -> str:
     sess = getattr(g, "mhero_session", None)
     if sess is not None and getattr(sess, "via", "") != "auth-off":
@@ -1123,10 +1155,268 @@ def _current_notify_actor() -> str:
     return "管理员"
 
 
-def _sync_accident_todo_from_notify_rules(_rules: list[dict]) -> None:
-    if _accident_notify_store is not None:
+def _sync_accident_todo_from_notify_rules(rules: list[dict]) -> None:
+    if _accident_notify_store is None or _in_accident_config_sync():
+        return
+    _syncing_accident_config.active = True
+    try:
         flags = _accident_notify_store.derive_todo_flags("overdue_days")
-        save_todo_config(flags)
+        sync_rules_json_from_notify_rules(
+            rules,
+            todo_flags=flags,
+            actor=_current_notify_actor(),
+        )
+    finally:
+        _syncing_accident_config.active = False
+
+
+def _sync_notify_store_from_todo_flags(flags: dict[str, bool]) -> None:
+    if _accident_notify_store is None or _in_accident_config_sync():
+        return
+    rules = _accident_notify_store.list_rules()
+    target = next((r for r in rules if r.get("id") == "accident_overdue_alert"), None) or next(
+        (r for r in rules if r.get("trigger_type") == "overdue_days"), None
+    )
+    if target is None:
+        return
+    updated = dict(target)
+    sup = bool(flags.get("todo_for_supervisor"))
+    store_flag = bool(flags.get("todo_for_store"))
+    roles = [r for r in (updated.get("recipient_roles") or []) if r not in ("supervisor", "national", "admin", "store")]
+    if store_flag:
+        roles.append("store")
+    if sup:
+        roles.append("supervisor")
+    if sup or store_flag:
+        cur_mode = str(updated.get("delivery_mode") or "both")
+        updated["delivery_mode"] = "todo" if cur_mode == "todo" else "both"
+        updated["recipient_roles"] = roles
+    else:
+        updated["delivery_mode"] = "notify"
+        if not updated.get("recipient_roles"):
+            updated["recipient_roles"] = ["store"]
+    _syncing_accident_config.active = True
+    try:
+        _accident_notify_store.upsert_rule(updated, actor=_current_notify_actor())
+    finally:
+        _syncing_accident_config.active = False
+
+
+def _sync_notify_store_from_threshold(
+    first_threshold: int,
+    *,
+    enabled: bool | None = None,
+    actor: str = "管理员",
+) -> None:
+    if _accident_notify_store is None or _in_accident_config_sync():
+        return
+    rules = _accident_notify_store.list_rules()
+    target = next((r for r in rules if r.get("id") == "accident_overdue_alert"), None) or next(
+        (r for r in rules if r.get("trigger_type") == "overdue_days"), None
+    )
+    if target is None:
+        return
+    updated = dict(target)
+    t_params = dict(updated.get("trigger_params") or {})
+    t_params["threshold"] = int(first_threshold)
+    updated["trigger_params"] = t_params
+    if enabled is not None:
+        updated["enabled"] = bool(enabled)
+    _syncing_accident_config.active = True
+    try:
+        _accident_notify_store.upsert_rule(updated, actor=actor or "管理员")
+    finally:
+        _syncing_accident_config.active = False
+
+
+def _render_accident_thresholds_card() -> str:
+    """在统一「通知管理」页面渲染事故车三级超期阈值、执行时段与全国收件人联动卡片。"""
+    meta = load_overdue_thresholds_meta()
+    ths = meta["thresholds"]
+    t1, t2, t3 = (ths + [7, 10, 14])[:3]
+    can_edit = _is_admin_request()
+    stores_cfg = load_stores_config()
+    nat_map = stores_cfg.get("national_recipients") or {}
+    nat_names = (
+        [str(name).strip() for name in nat_map.keys() if str(name).strip()]
+        if isinstance(nat_map, dict)
+        else []
+    )
+    if nat_names:
+        nat_chips = "".join(f'<span class="hc-tag hc-tag-role">{escape(n)}</span>' for n in nat_names)
+        nat_summary = f"全国收件人（{len(nat_names)} 人）：{nat_chips}"
+    else:
+        nat_summary = '<span class="muted">暂未配置全国收件人</span>'
+
+    updated_meta = ""
+    if meta.get("updated_at"):
+        actor_txt = escape(meta.get("updated_by") or "管理员")
+        updated_meta = f"最近修改：{actor_txt} · {escape(meta['updated_at'])}"
+
+    if can_edit:
+        controls_html = f"""
+      <div class="acc-th-grid">
+        <div class="hc-field">
+          <label for="acc-th-1">黄色预警阈值（天）</label>
+          <input class="ant-input" id="acc-th-1" type="number" min="1" max="90" value="{t1}">
+        </div>
+        <div class="hc-field">
+          <label for="acc-th-2">橙色预警阈值（天）</label>
+          <input class="ant-input" id="acc-th-2" type="number" min="1" max="90" value="{t2}">
+        </div>
+        <div class="hc-field">
+          <label for="acc-th-3">红色预警阈值（天）</label>
+          <input class="ant-input" id="acc-th-3" type="number" min="1" max="90" value="{t3}">
+        </div>
+      </div>
+      <div class="acc-th-actions">
+        <button type="button" class="ant-btn ant-btn-primary" id="acc-th-save">
+          <svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存分级阈值
+        </button>
+        <button type="button" class="ant-btn" id="acc-th-reset">
+          <svg class="ai" aria-hidden="true"><use href="#i-reload"/></svg>恢复默认
+        </button>
+        <span class="acc-th-msg" id="acc-th-msg" role="status" aria-live="polite"></span>
+      </div>
+"""
+        reset_modal_html = """
+<div class="hc-modal-mask" id="acc-th-reset-modal" role="dialog" aria-modal="true" aria-labelledby="acc-th-reset-title">
+  <div class="hc-modal-dialog is-sm">
+    <div class="hc-modal-head">
+      <h3 id="acc-th-reset-title">恢复默认超期分级阈值</h3>
+      <button type="button" class="ds-close" id="acc-th-reset-close" aria-label="关闭">
+        <svg class="ai" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div class="hc-modal-body">
+      <p class="hc-confirm-desc">确认将事故车超期分级阈值恢复为默认配置（黄色 7 天、橙色 10 天、红色 14 天）吗？保存后立即生效。</p>
+    </div>
+    <div class="hc-modal-foot">
+      <button type="button" class="ant-btn" id="acc-th-reset-cancel">取消</button>
+      <button type="button" class="ant-btn ant-btn-primary" id="acc-th-reset-confirm">确认恢复默认</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var saveBtn = document.getElementById('acc-th-save');
+  var resetBtn = document.getElementById('acc-th-reset');
+  var msgEl = document.getElementById('acc-th-msg');
+  var metaEl = document.getElementById('acc-th-meta');
+  var modal = document.getElementById('acc-th-reset-modal');
+  function setMsg(text, isErr) {
+    if (!msgEl) return;
+    msgEl.textContent = text || '';
+    msgEl.style.color = isErr ? '#dc2626' : '#15803d';
+  }
+  async function submitThresholds(body) {
+    setMsg('正在保存…', false);
+    try {
+      var resp = await fetch('/api/accident/thresholds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+      var arr = data.thresholds || [7, 10, 14];
+      var i1 = document.getElementById('acc-th-1');
+      var i2 = document.getElementById('acc-th-2');
+      var i3 = document.getElementById('acc-th-3');
+      if (i1) i1.value = arr[0];
+      if (i2) i2.value = arr[1];
+      if (i3) i3.value = arr[2];
+      if (metaEl && data.updated_at) {
+        metaEl.textContent = '最近修改：' + (data.updated_by || '管理员') + ' · ' + data.updated_at;
+      }
+      setMsg('已保存分级阈值（' + arr.join(' / ') + ' 天）', false);
+    } catch (err) {
+      setMsg(err.message || '保存失败', true);
+    }
+  }
+  if (saveBtn) {
+    saveBtn.addEventListener('click', function(){
+      var t1 = Number((document.getElementById('acc-th-1') || {}).value);
+      var t2 = Number((document.getElementById('acc-th-2') || {}).value);
+      var t3 = Number((document.getElementById('acc-th-3') || {}).value);
+      if (!(t1 >= 1 && t1 < t2 && t2 < t3 && t3 <= 90)) {
+        setMsg('请填写严格递增的 1 ~ 90 天整数阈值（黄色 < 橙色 < 红色）', true);
+        return;
+      }
+      submitThresholds({ thresholds: [t1, t2, t3] });
+    });
+  }
+  function closeModal() { if (modal) modal.classList.remove('is-open'); }
+  if (resetBtn && modal) {
+    resetBtn.addEventListener('click', function(){ modal.classList.add('is-open'); });
+    var c1 = document.getElementById('acc-th-reset-close');
+    var c2 = document.getElementById('acc-th-reset-cancel');
+    var okBtn = document.getElementById('acc-th-reset-confirm');
+    if (c1) c1.addEventListener('click', closeModal);
+    if (c2) c2.addEventListener('click', closeModal);
+    modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+    if (okBtn) okBtn.addEventListener('click', function(){
+      closeModal();
+      submitThresholds({ action: 'reset' });
+    });
+  }
+})();
+</script>
+"""
+    else:
+        controls_html = f"""
+      <div class="acc-th-readonly">
+        <span class="hc-tag hc-tag-todo">黄色预警：≥ {t1} 天</span>
+        <span class="hc-tag hc-tag-todo">橙色预警：≥ {t2} 天</span>
+        <span class="hc-tag hc-tag-off" style="background:#fee2e2;color:#b91c1c;">红色预警：≥ {t3} 天</span>
+      </div>
+"""
+        reset_modal_html = ""
+
+    return f"""
+<style>
+.acc-th-card {{
+  background: var(--ant-color-bg-container, #fff);
+  border: 1px solid var(--ant-color-split, #ebebeb);
+  border-radius: var(--radius-2xl, 16px);
+  padding: 18px 20px;
+  display: flex; flex-direction: column; gap: 14px;
+}}
+.acc-th-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }}
+.acc-th-title {{ margin: 0; font-size: 15.5px; font-weight: 600; color: var(--color-text-primary, #0a0a0a); }}
+.acc-th-meta {{ font-size: 12.5px; color: var(--color-text-secondary, #737373); }}
+.acc-th-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }}
+@media (max-width: 640px) {{ .acc-th-grid {{ grid-template-columns: 1fr; }} }}
+.acc-th-actions {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
+.acc-th-msg {{ font-size: 13px; font-weight: 500; }}
+.acc-th-readonly {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
+.acc-th-info {{
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border-radius: 12px;
+  background: var(--color-background-secondary-default, #f8fafc);
+  border: 1px solid var(--ant-color-split, #ebebeb);
+  font-size: 13px; line-height: 1.55; color: var(--color-text-secondary, #525252);
+}}
+.acc-th-nat {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
+.acc-th-nat-list {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--color-text-primary, #171717); }}
+</style>
+<section class="acc-th-card" id="acc-thresholds-card">
+  <div class="acc-th-head">
+    <h2 class="acc-th-title">超期分级阈值与运行说明</h2>
+    <span class="acc-th-meta" id="acc-th-meta">{updated_meta if updated_meta else ('仅管理员可修改分级阈值' if not can_edit else '修改后立即生效于超期告警与在修明细')}</span>
+  </div>
+  {controls_html}
+  <div class="acc-th-info">
+    <div><strong>执行时段：</strong>每日 10:00 发送超期告警、门店日报与区域日报；每日 17:00 发送门店、区域及全国完整日报。</div>
+    <div><strong>过滤说明：</strong>当前节点为「已作废」的维修工单不纳入超期提醒与报表统计。</div>
+    <div class="acc-th-nat">
+      <div class="acc-th-nat-list">{nat_summary}</div>
+      <a class="ant-btn ant-btn-sm" href="/contacts">管理门店联系人与全国收件人</a>
+    </div>
+  </div>
+</section>
+{reset_modal_html}
+"""
 
 
 try:
@@ -1138,13 +1428,34 @@ try:
         DATA_DIR / "heroclaw_notify_rules.json",
         on_change=_sync_accident_todo_from_notify_rules,
     )
-    _hc_register_routes(
-        app,
-        _accident_notify_store,
-        render_page=lambda panel_html: render_template("notifications.html", panel_html=panel_html),
-        can_edit_fn=_is_admin_request,
-        actor_fn=_current_notify_actor,
-    )
+    _hc_reg_params = inspect.signature(_hc_register_routes).parameters
+    if "extra_top_html_fn" in _hc_reg_params:
+        _hc_register_routes(
+            app,
+            _accident_notify_store,
+            render_page=lambda panel_html: render_template(
+                "notifications.html",
+                panel_html=panel_html,
+                extra_top_html="",
+                extra_top_embedded=True,
+            ),
+            can_edit_fn=_is_admin_request,
+            actor_fn=_current_notify_actor,
+            extra_top_html_fn=_render_accident_thresholds_card,
+        )
+    else:
+        _hc_register_routes(
+            app,
+            _accident_notify_store,
+            render_page=lambda panel_html: render_template(
+                "notifications.html",
+                panel_html=panel_html,
+                extra_top_html=_render_accident_thresholds_card(),
+                extra_top_embedded=False,
+            ),
+            can_edit_fn=_is_admin_request,
+            actor_fn=_current_notify_actor,
+        )
 except ImportError:  # pragma: no cover
     _accident_notify_store = None
 

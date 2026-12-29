@@ -172,6 +172,9 @@ def env_setup(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(message_dispatcher, "FOLLOWUP_DIR", followup_dir)
     monkeypatch.setattr(message_dispatcher, "ALERT_HISTORY_PATH", history_path)
+    monkeypatch.setattr(message_dispatcher, "NOTIFY_RULES_PATH", tmp_path / "heroclaw_notify_rules.json")
+    if web_console._accident_notify_store is not None:
+        monkeypatch.setattr(web_console._accident_notify_store, "path", tmp_path / "heroclaw_notify_rules.json")
     monkeypatch.setattr(message_dispatcher.time, "sleep", lambda _s: None)
     monkeypatch.setattr(scheduler, "_refresh_contacts_before_run", lambda: None)
 
@@ -765,8 +768,27 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
     web_console._init_auth(test_app)
     test_app.add_url_rule("/healthz", "healthz", web_console.healthz)
     test_app.add_url_rule("/rules", "rules_page", web_console.rules_page)
+    test_app.add_url_rule("/rules/edit/<int:rule_id>", "rules_edit", web_console.rules_edit, methods=["GET", "POST"])
     test_app.add_url_rule("/rules/todo-settings", "rules_todo_settings", web_console.rules_todo_settings, methods=["POST"])
     test_app.add_url_rule("/api/todo-settings", "api_todo_settings", web_console.api_todo_settings, methods=["GET", "POST"])
+    test_app.add_url_rule("/api/accident/thresholds", "api_accident_thresholds", web_console.api_accident_thresholds, methods=["GET", "POST"])
+    if web_console._accident_notify_store is not None:
+        from flask import render_template as _rt
+        from mhero_auth.notify_ui import register_flask_notify_routes as _reg_notify
+
+        _reg_notify(
+            test_app,
+            web_console._accident_notify_store,
+            render_page=lambda panel_html: _rt(
+                "notifications.html",
+                panel_html=panel_html,
+                extra_top_html="",
+                extra_top_embedded=True,
+            ),
+            can_edit_fn=web_console._is_admin_request,
+            actor_fn=web_console._current_notify_actor,
+            extra_top_html_fn=web_console._render_accident_thresholds_card,
+        )
 
     with test_app.test_client() as client:
         # 未登录：/healthz 公开 200；/api/todo-settings 401；/rules 302
@@ -783,22 +805,29 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
         assert client.get("/api/todo-settings").status_code == 401
         assert client.get("/rules").status_code == 302
 
-        # user 角色：可读 /rules 和 /api/todo-settings，写操作 403
+        # user 角色：可读 /notifications、/api/todo-settings、/api/accident/thresholds；/rules 302 跳转至 /notifications；所有写接口 403
         u_hdr = {"Authorization": f"Bearer {user_tok}"}
         r_u_get = client.get("/api/todo-settings", headers=u_hdr)
         assert r_u_get.status_code == 200
         assert r_u_get.get_json() == {"ok": True, "todo_for_supervisor": False, "todo_for_store": True}
 
         r_u_rules = client.get("/rules", headers=u_hdr)
-        assert r_u_rules.status_code == 200
-        html_u = r_u_rules.get_data(as_text=True)
-        assert 'action="/rules/todo-settings"' in html_u
-        assert "仅管理员可修改飞书待办创建配置" in html_u
+        assert r_u_rules.status_code == 302
+        assert "/notifications" in (r_u_rules.headers.get("Location") or "")
+
+        r_u_notif = client.get("/notifications", headers=u_hdr)
+        assert r_u_notif.status_code == 200
+        html_u = r_u_notif.get_data(as_text=True)
+        assert "仅管理员可修改分级阈值" in html_u
+        assert 'id="acc-th-save"' not in html_u
 
         assert client.post("/api/todo-settings", json={"todo_for_supervisor": True}, headers=u_hdr).status_code == 403
         assert client.post("/rules/todo-settings", data={"todo_for_supervisor": "1"}, headers=u_hdr).status_code == 403
+        assert client.post("/rules/edit/1", data={"name": "hack"}, headers=u_hdr).status_code == 403
+        assert client.post("/api/accident/thresholds", json={"thresholds": [5, 9, 13]}, headers=u_hdr).status_code == 403
+        assert client.post("/api/notifications/rules", json={"id": "accident_overdue_alert", "name": "x"}, headers=u_hdr).status_code == 403
 
-        # admin 角色：可写 /api/todo-settings 和 /rules/todo-settings，且保留原有 rules
+        # admin 角色：可写 /api/todo-settings、/rules/todo-settings 与 /api/accident/thresholds，且双向同步
         a_hdr = {"Authorization": f"Bearer {admin_tok}"}
         r_a_api = client.post(
             "/api/todo-settings",
@@ -808,21 +837,32 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
         assert r_a_api.status_code == 200
         assert r_a_api.get_json() == {"ok": True, "todo_for_supervisor": True, "todo_for_store": False}
         assert rule_engine.load_todo_config() == {"todo_for_supervisor": True, "todo_for_store": False}
+        if web_console._accident_notify_store is not None:
+            assert web_console._accident_notify_store.derive_todo_flags("overdue_days") == {
+                "todo_for_supervisor": True,
+                "todo_for_store": False,
+            }
 
-        # 表单提交（恢复为督导关、门店开）
+        # 表单提交（恢复为督导关、门店开），303 跳转至 /notifications
         r_a_form = client.post(
             "/rules/todo-settings",
             data={"todo_for_store": "1"},
             headers=a_hdr,
         )
         assert r_a_form.status_code == 303
-        assert "/rules?todo_saved=1" in (r_a_form.headers.get("Location") or "")
+        assert "/notifications?todo_saved=1" in (r_a_form.headers.get("Location") or "")
         assert rule_engine.load_todo_config() == {"todo_for_supervisor": False, "todo_for_store": True}
+
+        # admin 修改三级超期阈值 -> config/rules.json 与 NotifyConfigStore 同步更新
+        r_th = client.post("/api/accident/thresholds", json={"thresholds": [6, 11, 15]}, headers=a_hdr)
+        assert r_th.status_code == 200
+        assert r_th.get_json()["thresholds"] == [6, 11, 15]
 
         # 原有 rules 未被破坏
         saved_raw = json.loads((env_setup["config_dir"] / "rules.json").read_text(encoding="utf-8"))
         assert len(saved_raw["rules"]) == 1
         assert saved_raw["todo_config"] == {"todo_for_supervisor": False, "todo_for_store": True}
+        assert [lv["threshold"] for lv in saved_raw["rules"][0]["levels"]] == [6, 11, 15]
 
     if old_auth is not None:
         web_console.app.extensions["mhero_auth"] = old_auth
