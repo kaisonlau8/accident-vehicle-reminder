@@ -3046,6 +3046,20 @@ button.ant-btn:active:not(:disabled):not([disabled]),
   border-top: 1px solid var(--color-separator-border);
 }
 .ant-modal.is-open { opacity: 1; transform: none; }
+/* 兼容原生 Ant Design 5.x React 弹窗/抽屉（.ant-modal-root / .ant-drawer-open 由自身挂载与关键帧控制显隐，不使用 .is-open） */
+.ant-modal-root .ant-modal-mask,
+.ant-modal-root .ant-modal {
+  opacity: 1;
+  transform: none;
+}
+.ant-modal-root .ant-modal-content {
+  padding: 24px;
+}
+.ant-modal-root .ant-modal-body {
+  padding: 0;
+}
+.ant-drawer-open .ant-drawer-mask { opacity: 1; }
+.ant-drawer-open .ant-drawer-content { transform: none; }
 
 /* ---- 26.6 顶栏滚动阴影 ---- */
 .ant-header, .topbar, .nav {
