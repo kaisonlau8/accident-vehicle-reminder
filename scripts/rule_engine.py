@@ -203,13 +203,125 @@ def _load_store_groups_overlay() -> dict:
     return {"segments": [], "store_segments": {}, "store_code_aliases": {}}
 
 
+_LIVE_CONTACTS_CACHE: dict = {"sig": None, "stores": {}, "regions": {}}
+
+
+def _file_sig(raw_path: str):
+    p = str(raw_path or "").strip()
+    if not p:
+        return None
+    try:
+        fp = Path(p).expanduser()
+        st = fp.stat()
+        if not fp.is_file():
+            return None
+        return (str(fp), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _load_stores_from_live_contacts() -> tuple[dict, dict] | None:
+    """当 MHERO_CONTACTS_EXPORT_PATH 存在时，按 mtime 实时热读猛士联络人共享快照。"""
+    c_sig = _file_sig(os.getenv("MHERO_CONTACTS_EXPORT_PATH", "").strip())
+    if c_sig is None:
+        return None
+    if _LIVE_CONTACTS_CACHE.get("sig") == c_sig and _LIVE_CONTACTS_CACHE.get("stores"):
+        return (
+            {k: dict(v) for k, v in _LIVE_CONTACTS_CACHE["stores"].items()},
+            {k: dict(v) for k, v in _LIVE_CONTACTS_CACHE["regions"].items()},
+        )
+    try:
+        payload = json.loads(Path(c_sig[0]).read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("stores"), list):
+            return None
+        stores: dict = {}
+        regions: dict = {}
+        for item in payload.get("stores") or []:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("status") or "active").strip().lower() == "retired":
+                continue
+            store_code = _cell(item.get("code"))
+            if not store_code:
+                continue
+            region_name = _cell(item.get("region"))
+            store_name = _cell(item.get("name")) or store_code
+            sup_raw = item.get("supervisor") if isinstance(item.get("supervisor"), dict) else {}
+            supervisor = _person(
+                _cell(sup_raw.get("name")),
+                _cell(sup_raw.get("phone")),
+                _cell(sup_raw.get("open_id")),
+            )
+            raw_mgrs = item.get("service_managers")
+            if not isinstance(raw_mgrs, list):
+                single = item.get("service_manager")
+                raw_mgrs = [single] if isinstance(single, dict) else []
+            unique_managers = []
+            seen_managers: dict = {}
+            for m in raw_mgrs:
+                if not isinstance(m, dict):
+                    continue
+                mgr = _person(_cell(m.get("name")), _cell(m.get("phone")), _cell(m.get("open_id")))
+                if not (mgr["name"] or mgr["phone"] or mgr["open_id"]):
+                    continue
+                key = mgr["open_id"] or mgr["name"]
+                if key and key in seen_managers:
+                    kept = seen_managers[key]
+                    kept["phone"] = kept["phone"] or mgr["phone"]
+                    kept["open_id"] = kept["open_id"] or mgr["open_id"]
+                    continue
+                if key:
+                    seen_managers[key] = mgr
+                unique_managers.append(mgr)
+            service_manager = unique_managers[0] if unique_managers else _person("", "")
+            stores[store_code] = {
+                "name": store_name,
+                "region": region_name,
+                "province": _cell(item.get("province")),
+                "city": _cell(item.get("city")),
+                "district": _cell(item.get("district")),
+                "service_manager": service_manager,
+                "service_managers": unique_managers,
+                "supervisor": supervisor,
+            }
+            region_key = _normalize_region(region_name)
+            if region_key and _person_reachable(supervisor):
+                regions[region_key] = {"name": region_name, "supervisor": supervisor}
+        if not stores:
+            return None
+        _LIVE_CONTACTS_CACHE["sig"] = c_sig
+        _LIVE_CONTACTS_CACHE["stores"] = stores
+        _LIVE_CONTACTS_CACHE["regions"] = regions
+        return (
+            {k: dict(v) for k, v in stores.items()},
+            {k: dict(v) for k, v in regions.items()},
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def load_stores_config() -> dict:
-    """从 list.xlsx 读取门店→区域→督导/售后负责人。
+    """优先实时热读猛士联络人共享快照（MHERO_CONTACTS_EXPORT_PATH），否则回退本地 list.xlsx。
 
     列：门店编码、区域、门店名称、督导姓名、督导飞书电话号、督导open_id、
     售后负责人、售后电话、售后open_id 及 2~4 号售后负责人列。省市区只缓存。
     全国收件人仍从 config/stores.json 读取。
     """
+    live = _load_stores_from_live_contacts()
+    if live is not None:
+        stores, regions = live
+        overlay = _load_store_groups_overlay()
+        store_segments = overlay.get("store_segments") or {}
+        for code, info in stores.items():
+            info["segments"] = list(store_segments.get(code) or [])
+        return {
+            "stores": stores,
+            "regions": regions,
+            "segments": list(overlay.get("segments") or []),
+            "store_code_aliases": dict(overlay.get("store_code_aliases") or {}),
+            "national_recipients": _load_national_recipients(),
+        }
+
     if not LIST_XLSX_PATH.exists():
         return {"stores": {}, "regions": {}, "national_recipients": _load_national_recipients()}
 
