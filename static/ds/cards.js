@@ -1056,3 +1056,185 @@ if (!window.__dsTapFeedbackBound) {
     if (e.touches && e.touches.length > 1) lastTap = 0;
   }, { passive: true });
 })();
+
+/* 26.10 全系统模态弹窗背景物理锁与防滚轮/触控穿透守卫：
+   · MutationObserver 自动监听任意打开中的弹窗/抽屉，打开时记录 window.scrollY 并以
+     body position:fixed + top:-savedY 物理锁死背景文档，关闭时无闪烁恢复原位；
+   · document 级 passive:false wheel / touchmove 拦截器阻止弹窗边界处滚轮/触控向背景穿透。 */
+(function () {
+  'use strict';
+  if (window.__mheroModalScrollLock) return;
+  window.__mheroModalScrollLock = true;
+
+  var MODAL_SEL = [
+    '.hc-modal-mask.is-open',
+    '.hc-modal-backdrop.is-open',
+    '.ant-modal.is-open',
+    '.drawer-root.is-open',
+    '.modal-root.is-open',
+    '.mg-modal-backdrop.is-open',
+    '.nr-modal-backdrop.is-open',
+    '.mc-modal-backdrop:not([hidden])',
+    '.nm-modal.is-open',
+    '.nm-drawer.is-open',
+    '.stc-detail-drawer.is-open'
+  ].join(', ');
+
+  var locked = false;
+  var savedY = 0;
+  var prevBody = null;
+  var lastTouchY = 0;
+  var lastTouchX = 0;
+
+  function getOpenModals() {
+    var nodes = document.querySelectorAll(MODAL_SEL);
+    var open = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el || el.hidden || el.getAttribute('aria-hidden') === 'true') continue;
+      if (getComputedStyle(el).display === 'none') continue;
+      open.push(el);
+    }
+    return open;
+  }
+
+  function syncLock() {
+    var body = document.body;
+    if (!body) return;
+    var hasOpen = getOpenModals().length > 0;
+    if (hasOpen && !locked) {
+      savedY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+      prevBody = {
+        position: body.style.position,
+        top: body.style.top,
+        left: body.style.left,
+        right: body.style.right,
+        width: body.style.width,
+        overflow: body.style.overflow,
+        paddingRight: body.style.paddingRight
+      };
+      var sbw = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+      document.documentElement.classList.add('ds-modal-open');
+      body.classList.add('ds-modal-open');
+      body.style.position = 'fixed';
+      body.style.top = (-savedY) + 'px';
+      body.style.left = '0';
+      body.style.right = '0';
+      body.style.width = '100%';
+      body.style.overflow = 'hidden';
+      if (sbw > 0) body.style.paddingRight = sbw + 'px';
+      locked = true;
+    } else if (!hasOpen && locked) {
+      document.documentElement.classList.remove('ds-modal-open');
+      body.classList.remove('ds-modal-open');
+      if (prevBody) {
+        body.style.position = prevBody.position;
+        body.style.top = prevBody.top;
+        body.style.left = prevBody.left;
+        body.style.right = prevBody.right;
+        body.style.width = prevBody.width;
+        body.style.overflow = prevBody.overflow;
+        body.style.paddingRight = prevBody.paddingRight;
+        prevBody = null;
+      } else {
+        body.style.position = '';
+        body.style.top = '';
+        body.style.left = '';
+        body.style.right = '';
+        body.style.width = '';
+        body.style.overflow = '';
+        body.style.paddingRight = '';
+      }
+      locked = false;
+      try {
+        window.scrollTo({ top: savedY, left: 0, behavior: 'instant' });
+      } catch (_e) {
+        window.scrollTo(0, savedY);
+      }
+    }
+  }
+
+  function findContainingModal(target, modals) {
+    for (var i = modals.length - 1; i >= 0; i--) {
+      if (modals[i].contains(target)) return modals[i];
+    }
+    return null;
+  }
+
+  function canScrollElement(el, deltaY, deltaX) {
+    var st = getComputedStyle(el);
+    if (deltaY !== 0) {
+      var oy = st.overflowY;
+      if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1) {
+        if (deltaY < 0 && el.scrollTop > 0) return true;
+        if (deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+      }
+    }
+    if (deltaY === 0 && deltaX !== 0) {
+      var ox = st.overflowX;
+      if ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 1) {
+        if (deltaX < 0 && el.scrollLeft > 0) return true;
+        if (deltaX > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+      }
+    }
+    return false;
+  }
+
+  function shouldAllowModalScroll(target, modal, deltaY, deltaX) {
+    var cur = (target && target.nodeType === 1) ? target : (target && target.parentElement);
+    while (cur && cur !== modal && cur !== document.body && cur !== document.documentElement) {
+      if (canScrollElement(cur, deltaY, deltaX)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  document.addEventListener('wheel', function (e) {
+    var modals = getOpenModals();
+    if (!modals.length) return;
+    if (!locked) syncLock();
+    var modal = findContainingModal(e.target, modals);
+    if (!modal || !shouldAllowModalScroll(e.target, modal, e.deltaY, e.deltaX)) {
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('touchstart', function (e) {
+    if (e.touches && e.touches.length === 1) {
+      lastTouchY = e.touches[0].clientY;
+      lastTouchX = e.touches[0].clientX;
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchmove', function (e) {
+    var modals = getOpenModals();
+    if (!modals.length) return;
+    if (!locked) syncLock();
+    if (!e.touches || e.touches.length !== 1) return;
+    var dy = lastTouchY - e.touches[0].clientY;
+    var dx = lastTouchX - e.touches[0].clientX;
+    lastTouchY = e.touches[0].clientY;
+    lastTouchX = e.touches[0].clientX;
+    var modal = findContainingModal(e.target, modals);
+    if (!modal || !shouldAllowModalScroll(e.target, modal, dy, dx)) {
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
+
+  function startObserver() {
+    syncLock();
+    if (!window.MutationObserver) return;
+    new MutationObserver(function () {
+      syncLock();
+    }).observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class', 'hidden', 'style', 'aria-hidden']
+    });
+  }
+
+  window.MheroModalLock = { sync: syncLock };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startObserver);
+  else startObserver();
+})();

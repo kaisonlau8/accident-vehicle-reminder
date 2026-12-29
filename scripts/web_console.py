@@ -1440,6 +1440,10 @@ def _render_accident_thresholds_card() -> str:
   var metaEl = document.getElementById('acc-th-meta');
   var modal = document.getElementById('acc-th-reset-modal');
   function lockScroll(locked) {
+    if (window.MheroModalLock && typeof window.MheroModalLock.sync === 'function') {
+      window.MheroModalLock.sync();
+      return;
+    }
     document.body.style.overflow = locked ? 'hidden' : '';
     document.documentElement.style.overflow = locked ? 'hidden' : '';
   }

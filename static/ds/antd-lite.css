@@ -3019,10 +3019,10 @@ button.ant-btn:active:not(:disabled):not([disabled]),
 }
 html.ds-modal-open,
 body.ds-modal-open,
-html:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .mc-modal-backdrop:not([hidden])),
-body:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .mc-modal-backdrop:not([hidden])) {
+html:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .drawer-root.is-open, .modal-root.is-open, .mg-modal-backdrop.is-open, .nr-modal-backdrop.is-open, .mc-modal-backdrop:not([hidden]), .nm-modal.is-open, .nm-drawer.is-open, .stc-detail-drawer.is-open),
+body:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .drawer-root.is-open, .modal-root.is-open, .mg-modal-backdrop.is-open, .nr-modal-backdrop.is-open, .mc-modal-backdrop:not([hidden]), .nm-modal.is-open, .nm-drawer.is-open, .stc-detail-drawer.is-open) {
   overflow: hidden !important;
-  overscroll-behavior: none;
+  overscroll-behavior: none !important;
 }
 .ant-modal-content {
   display: flex;
