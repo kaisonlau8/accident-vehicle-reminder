@@ -3,6 +3,7 @@
 负责：消息路由、限速、去重、日志记录、以及 Rule 1 事故车超期飞书 Todo 同步与自动完成。
 """
 
+import inspect
 import json
 import os
 import sys
@@ -13,6 +14,8 @@ from pathlib import Path
 # 同目录导入
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feishu_client import (
+    accident_action_link,
+    ensure_text_action_link,
     heroclaw_context,
     resolve_phone_to_open_id,
     send_card_message,
@@ -119,12 +122,27 @@ def _report_todo_enabled() -> bool:
     return raw in _TRUTHY_ENV_VALUES
 
 
-def _origin_url() -> str:
-    return (
-        os.getenv("ACCIDENT_PUBLIC_BASE_URL")
-        or os.getenv("PUBLIC_BASE_URL")
-        or ""
-    ).strip()
+def _origin_url(event_type: str = "overdue_days") -> str:
+    return accident_action_link(event_type)[0]
+
+
+def _todo_extra_link_kwargs(fn, *, action_url: str, action_label: str, event_type: str) -> dict:
+    extra: dict = {}
+    try:
+        params = inspect.signature(fn).parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params = {}
+        has_varkw = False
+    if has_varkw or "origin_title" in params:
+        extra["origin_title"] = action_label
+    if has_varkw or "action_url" in params:
+        extra["action_url"] = action_url
+    if has_varkw or "action_label" in params:
+        extra["action_label"] = action_label
+    if has_varkw or "event_type" in params:
+        extra["event_type"] = event_type
+    return extra
 
 
 def _create_todo_client(*, dry_run: bool = False):
@@ -481,7 +499,7 @@ def dispatch_alerts(
     active_vins: set[str] = set()
     desired_open_ids_by_vin: dict[str, set[str]] = {}
     failed_resolution_vins: set[str] = set()
-    origin_url = _origin_url()
+    action_url, action_label = accident_action_link("overdue_days")
     permission_blocked = False
 
     def _upsert_for_recipient(
@@ -522,16 +540,23 @@ def dispatch_alerts(
         dedup_key = f"rule1:{vin}:{open_id}" if role == "store" else f"rule1:supervisor:{vin}:{open_id}"
 
         try:
+            todo_desc = ensure_text_action_link(description, action_url, action_label)
             todo_res = client.upsert_todo(
                 existing_task_guid=existing_guid,
                 summary=summary,
                 assignee_open_ids=[open_id],
-                description=description,
+                description=todo_desc,
                 due_at=due_date,
                 origin_name=_TODO_ORIGIN_NAME,
-                origin_url=origin_url,
+                origin_url=action_url,
                 system=_TODO_SYSTEM_NAME,
                 dedup_key=dedup_key,
+                **_todo_extra_link_kwargs(
+                    client.upsert_todo,
+                    action_url=action_url,
+                    action_label=action_label,
+                    event_type="overdue_days",
+                ),
             )
         except Exception as exc:  # noqa: BLE001
             todo_failed += 1
@@ -569,7 +594,7 @@ def dispatch_alerts(
             active_vins.add(vin)
             desired_open_ids_by_vin.setdefault(vin, set())
         targets = _targets(alert.get("recipient_phones", []))
-        card = build_alert_card(alert)
+        card = build_alert_card(alert, action_url=action_url, action_label=action_label)
         text_msg = ""
         use_text_msg = False
         summary_store, desc_store, due_date = _build_rule1_todo_fields(alert, snapshot_date or "", role="store")
@@ -611,9 +636,17 @@ def dispatch_alerts(
             r_body = render_template_text(custom_rule.get("body_template", ""), ctx, system_id="accident")
             if custom_rule.get("msg_format") == "text":
                 use_text_msg = True
-                text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+                raw_text = f"{r_title}\n{r_body}".strip() if r_title else r_body
+                text_msg = ensure_text_action_link(raw_text, action_url, action_label)
             elif r_title and r_body and build_simple_feishu_card is not None:
-                card = build_simple_feishu_card(r_title, r_body, template="orange", footer="事故车提醒 · HeroClaw")
+                card = build_simple_feishu_card(
+                    r_title,
+                    r_body,
+                    template="orange",
+                    footer="事故车提醒 · HeroClaw",
+                    button_text=action_label,
+                    button_url=action_url,
+                )
             r_todo = render_template_text(custom_rule.get("todo_summary_template", ""), ctx, system_id="accident")
             if r_todo:
                 summary_store = r_todo
@@ -643,6 +676,9 @@ def dispatch_alerts(
                 system_id="accident",
                 scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
                 rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
+                event_type="overdue_days",
+                action_url=action_url,
+                action_label=action_label,
                 recipient_name=r_name,
                 recipient_role=t_role,
                 region=alert.get("region") or "",
@@ -728,6 +764,9 @@ def dispatch_alerts(
                         system_id="accident",
                         scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
                         rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
+                        event_type="overdue_days",
+                        action_url=action_url,
+                        action_label=action_label,
                         recipient_name=sup_name,
                         recipient_role="supervisor",
                         region=alert.get("region") or "",
@@ -845,21 +884,37 @@ def _maybe_create_report_todo(
     description: str,
     snapshot_date: str,
     open_id: str,
+    event_type: str = "",
+    action_url: str = "",
+    action_label: str = "",
 ) -> tuple[str, str]:
     """仅当 ACCIDENT_REPORT_TODO_ENABLED=1 时为 Rules 3/4/5 创建每日汇总 Todo（非阻塞）。"""
     if client is None or not open_id:
         return "", ""
     due_date = str(snapshot_date or beijing_strftime("%Y-%m-%d")).strip()
+    eff_event = event_type or ("store_daily_summary" if rule_id == 3 else "region_national_report")
+    eff_url, eff_label = accident_action_link(
+        eff_event,
+        action_url=action_url,
+        action_label=action_label,
+    )
+    eff_desc = ensure_text_action_link(description, eff_url, eff_label)
     try:
         res = client.create_todo(
             summary=summary,
             assignee_open_ids=[open_id],
-            description=description,
+            description=eff_desc,
             due_at=due_date,
             origin_name=_TODO_ORIGIN_NAME,
-            origin_url=_origin_url(),
+            origin_url=eff_url,
             system=_TODO_SYSTEM_NAME,
             dedup_key=f"rule{rule_id}:{scope}:{due_date}:{open_id}",
+            **_todo_extra_link_kwargs(
+                client.create_todo,
+                action_url=eff_url,
+                action_label=eff_label,
+                event_type=eff_event,
+            ),
         )
         return str(getattr(res, "task_guid", "") or ""), str(getattr(res, "action", "") or "")
     except Exception:  # noqa: BLE001
@@ -920,7 +975,13 @@ def dispatch_store_reports(
             "在修台数": report.get("total", 0),
             "超期台数": overdue_cnt,
         }
-        card = build_store_report_card(report["store_name"], report)
+        action_url, action_label = accident_action_link("store_daily_summary")
+        card = build_store_report_card(
+            report["store_name"],
+            report,
+            action_url=action_url,
+            action_label=action_label,
+        )
         use_text = False
         text_msg = ""
         todo_sum = f"事故车门店日报：{report.get('store_name', store_code)}（7天{report.get('count_7d', 0)}/10天{report.get('count_10d', 0)}/14天{report.get('count_14d', 0)}）"
@@ -929,7 +990,8 @@ def dispatch_store_reports(
             r_body = render_template_text(s_rule.get("body_template", ""), ctx, system_id="accident")
             if s_rule.get("msg_format") == "text":
                 use_text = True
-                text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+                raw_text = f"{r_title}\n{r_body}".strip() if r_title else r_body
+                text_msg = ensure_text_action_link(raw_text, action_url, action_label)
             todo_sum = render_template_text(s_rule.get("todo_summary_template", ""), ctx, system_id="accident") or todo_sum
         excel_path = (excel_paths or {}).get(store_code)
 
@@ -948,6 +1010,9 @@ def dispatch_store_reports(
                 system_id="accident",
                 scene=(s_rule["name"] if s_rule else "门店每日在修事故车汇总"),
                 rule_id=(s_rule["id"] if s_rule else "accident_store_daily"),
+                event_type="store_daily_summary",
+                action_url=action_url,
+                action_label=action_label,
                 recipient_name=r_name,
                 recipient_role=("national" if t_role == "custom" else t_role),
                 region=report.get("region") or "",
@@ -974,6 +1039,9 @@ def dispatch_store_reports(
                         description=f"统计周期：{report.get('date_range', '')}，在修 {report.get('total', 0)} 台",
                         snapshot_date=report.get("snapshot_date", ""),
                         open_id=open_id,
+                        event_type="store_daily_summary",
+                        action_url=action_url,
+                        action_label=action_label,
                     )
 
             total_sent += 1 if sent else 0
@@ -1047,7 +1115,13 @@ def dispatch_region_reports(
             "在修台数": report.get("total_vehicles", 0),
             "超期台数": overdue_cnt,
         }
-        card = build_region_report_card(region_name, report)
+        action_url, action_label = accident_action_link("region_national_report")
+        card = build_region_report_card(
+            region_name,
+            report,
+            action_url=action_url,
+            action_label=action_label,
+        )
         use_text = False
         text_msg = ""
         todo_sum = f"事故车区域日报：{region_name}（7天{report.get('count_7d', 0)}/10天{report.get('count_10d', 0)}/14天{report.get('count_14d', 0)}）"
@@ -1056,7 +1130,8 @@ def dispatch_region_reports(
             r_body = render_template_text(rn_rule.get("body_template", ""), ctx, system_id="accident")
             if rn_rule.get("msg_format") == "text":
                 use_text = True
-                text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+                raw_text = f"{r_title}\n{r_body}".strip() if r_title else r_body
+                text_msg = ensure_text_action_link(raw_text, action_url, action_label)
             todo_sum = render_template_text(rn_rule.get("todo_summary_template", ""), ctx, system_id="accident") or todo_sum
         excel_path = (excel_paths or {}).get(region_name)
 
@@ -1075,6 +1150,9 @@ def dispatch_region_reports(
                 system_id="accident",
                 scene=(rn_rule["name"] if rn_rule else "区域事故车日报"),
                 rule_id=(rn_rule["id"] if rn_rule else "accident_region_daily"),
+                event_type="region_national_report",
+                action_url=action_url,
+                action_label=action_label,
                 recipient_name=r_name,
                 recipient_role=("national" if t_role == "custom" else t_role),
                 region=region_name,
@@ -1099,6 +1177,9 @@ def dispatch_region_reports(
                         description=f"统计周期：{report.get('date_range', '')}，在修 {report.get('total_vehicles', 0)} 台",
                         snapshot_date=report.get("snapshot_date", ""),
                         open_id=open_id,
+                        event_type="region_national_report",
+                        action_url=action_url,
+                        action_label=action_label,
                     )
 
             total_sent += 1 if sent else 0
@@ -1167,7 +1248,12 @@ def dispatch_national_report(
         "在修台数": national_data.get("total_vehicles", 0),
         "超期台数": overdue_cnt,
     }
-    card = build_national_summary_card(national_data)
+    action_url, action_label = accident_action_link("report_ready")
+    card = build_national_summary_card(
+        national_data,
+        action_url=action_url,
+        action_label=action_label,
+    )
     use_text = False
     text_msg = ""
     todo_sum = f"事故车全国日报（7天{national_data.get('count_7d', 0)}/10天{national_data.get('count_10d', 0)}/14天{national_data.get('count_14d', 0)}）"
@@ -1176,7 +1262,8 @@ def dispatch_national_report(
         r_body = render_template_text(rn_rule.get("body_template", ""), ctx, system_id="accident")
         if rn_rule.get("msg_format") == "text":
             use_text = True
-            text_msg = f"{r_title}\n{r_body}".strip() if r_title else r_body
+            raw_text = f"{r_title}\n{r_body}".strip() if r_title else r_body
+            text_msg = ensure_text_action_link(raw_text, action_url, action_label)
         todo_sum = render_template_text(rn_rule.get("todo_summary_template", ""), ctx, system_id="accident") or todo_sum
 
     for target in targets:
@@ -1194,6 +1281,9 @@ def dispatch_national_report(
             system_id="accident",
             scene=(rn_rule["name"] if rn_rule else "全国事故车日报"),
             rule_id=(rn_rule["id"] if rn_rule else "accident_region_daily"),
+            event_type="report_ready",
+            action_url=action_url,
+            action_label=action_label,
             recipient_name=r_name,
             recipient_role=("national" if t_role == "custom" else t_role),
             region="全国",
@@ -1218,6 +1308,9 @@ def dispatch_national_report(
                     description=f"统计周期：{national_data.get('date_range', '')}，在修 {national_data.get('total_vehicles', 0)} 台",
                     snapshot_date=national_data.get("snapshot_date", ""),
                     open_id=open_id,
+                    event_type="report_ready",
+                    action_url=action_url,
+                    action_label=action_label,
                 )
 
         total_sent += 1 if sent else 0
