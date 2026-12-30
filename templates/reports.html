@@ -1,12 +1,23 @@
 {% extends "base.html" %}
 {% block title %}报表下载 — 事故车提醒系统{% endblock %}
 {% block content %}
-<h2 style="font-size:20px; margin-bottom:16px;">报表下载</h2>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+  <h2 style="font-size:20px; margin:0;">{{ '本店报表导出' if nav_perms.is_store else '报表下载' }}</h2>
+  {% if can_export_own_store %}
+  <a href="/reports/export-my-stores" class="btn btn-primary btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-download"/></svg>导出本店在修事故车报表</a>
+  {% endif %}
+</div>
 
-{% if not reports %}
+{% if store_scope_empty %}
 <div class="card">
-  <p style="color:var(--gray); margin-bottom:12px;">暂无生成的报表文件。</p>
+  <p style="color:var(--gray); margin:0;">当前账号暂未绑定所属门店，暂无可下载的本店报表。</p>
+</div>
+{% elif not reports %}
+<div class="card">
+  <p style="color:var(--gray); margin-bottom:12px;">{{ '暂无历史归档的本店静态报表，您可点击上方按钮实时导出本店工单明细。' if nav_perms.is_store else '暂无生成的报表文件。' }}</p>
+  {% if nav_perms.can_write_global %}
   <a href="/trigger" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>前往手动触发生成报表</a>
+  {% endif %}
 </div>
 {% else %}
 <div class="card">

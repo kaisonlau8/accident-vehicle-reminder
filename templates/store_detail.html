@@ -75,7 +75,9 @@
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+    {% if nav_perms.show_contacts %}
     <a href="/contacts" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-arrow-left"/></svg>门店联系人</a>
+    {% endif %}
     <a href="/data" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>全部超期明细</a>
   </div>
 </div>

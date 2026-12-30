@@ -3,10 +3,16 @@
 {% block content %}
 <h2 style="font-size:20px; margin-bottom:16px;">数据查看</h2>
 
-{% if not snap_info %}
+{% if store_scope_empty %}
 <div class="card">
-  <p style="color:var(--gray); margin-bottom:12px;">暂无工单数据，请先同步数据或导入 Excel。</p>
+  <p style="color:var(--gray); margin:0;">当前账号暂未绑定所属门店，请联系管理员绑定门店后查看本店在修工单明细。</p>
+</div>
+{% elif not snap_info %}
+<div class="card">
+  <p style="color:var(--gray); margin-bottom:12px;">暂无工单数据。</p>
+  {% if nav_perms.can_write_global %}
   <a href="/trigger" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>前往手动触发</a>
+  {% endif %}
 </div>
 {% else %}
 

@@ -40,6 +40,7 @@ setInterval(function() {
 </div>
 {% endif %}
 
+{% if nav_perms.can_write_global %}
 <div class="card">
   <h2>更新维修工单数据</h2>
   <button type="button" class="btn btn-primary"
@@ -125,6 +126,7 @@ setInterval(function() {
   <p style="color:var(--gray); margin-bottom:6px;">30天内事故工单10天完工率 = 10天内完工事故车辆数 / 全部事故工单数 * 100%</p>
   <p style="color:var(--gray); margin-bottom:0;">工单里不包含作废。</p>
 </div>
+{% endif %}
 
 <script>
 function buildRunTestBody() {

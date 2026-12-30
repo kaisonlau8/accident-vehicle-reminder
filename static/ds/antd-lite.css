@@ -324,11 +324,13 @@
   --ant-z-nav-drawer: 1001;
   --ant-z-message: 1010;
 
-  /* ---- 顶栏 / 子标题栏 ----
+  /* ---- 统一页面宽度与顶栏高度规范（BoardUI 全系统对齐） ----
      --ds-header-h 是「顶栏含底部 1px 分割线」的总高：cards.js 写入实测值（含 safe-area），
      子标题栏 top、正文让位、scroll-margin 与折叠复位偏移都用它，不再写死 46/56/57/63。
      --ds-subbar-h 只在移动端存在（见 5.2）。 */
-  --ant-header-height: 46px;   /* 顶部导航内容高度；桌面总高再 +1px 分割线 */
+  --ds-page-max: 1360px;
+  --ds-page-pad: 24px;
+  --ant-header-height: 56px;   /* 顶部导航内容高度；桌面总高再 +1px 分割线 */
   --ds-header-h: calc(var(--ant-header-height) + 1px);
   --ds-subbar-h: 44px;
 
@@ -443,13 +445,13 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--ant-color-split);
 }
 .ant-header > .in, .topbar > .in {
-  max-width: 1280px;
+  max-width: var(--ds-page-max, 1360px);
   width: 100%;
   margin: 0 auto;
-  padding: 0 12px;
+  padding: 0 var(--ds-page-pad, 24px);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
   height: var(--ant-header-height);
   min-width: 0;
   box-sizing: border-box;
@@ -522,12 +524,45 @@ a:hover { text-decoration: underline; }
   color: var(--color-button-ghost-foreground);
 }
 
+/* 统一顶栏胶囊导航 .ds-nav（兼容 .ant-menu / .menu，36px 圆角胶囊 + 图标文字严格垂直居中） */
+.ds-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ds-nav > a, .ds-nav > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-2lg);
+  color: var(--color-text-secondary);
+  font: var(--type-body-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  flex: none;
+}
+.ds-nav > a .ai, .ds-nav > button .ai { display: block; flex: none; font-size: 15px; }
+.ds-nav > a.cur, .ds-nav > a.active, .ds-nav > a[aria-current="page"],
+.ds-nav > button.cur, .ds-nav > button.active {
+  color: var(--color-button-ghost-foreground);
+  background: var(--color-pill-tab-blue-selected-background);
+  font-weight: 600;
+}
+
 /* ---- 4.4 下拉面板（浅色表面 / 圆角面板 / 柔和阴影） ---- */
 .ant-dropdown, .dd {
   display: none;
   position: absolute;
   left: 0;
-  top: 42px;
+  top: calc(100% + 6px);
   min-width: 200px;
   background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-split);
@@ -575,6 +610,7 @@ a:hover { text-decoration: underline; }
 }
 @media (hover: hover) {
   .mi > :is(a, button):where(:hover), .ant-menu-item > :is(a, button):where(:hover),
+  .ds-nav > :is(a, button):where(:hover),
   .dd a:hover, .dd button.lnk:hover, .ant-dropdown a:hover {
     background: var(--color-dropdown-item-hover-background);
     color: var(--ant-color-text);
@@ -2351,12 +2387,22 @@ details.ant-tooltip-hint > summary::-webkit-details-marker { display: none; }
    （注意：本注释内严禁出现「星号+斜杠」序列，否则会提前终止注释吞掉后续规则）
    ========================================================================== */
 
-/* ---- 21.1 页面容器：与顶栏同宽居中（1280），页面顶部留 24px ---- */
+/* ---- 21.1 页面容器：与顶栏严格同宽同边距（1360px / 24px），另提供 .container-fluid 供超宽矩阵表 ---- */
 .container {
-  max-width: 1280px;
+  max-width: var(--ds-page-max, 1360px);
+  width: 100%;
   margin: 0 auto;
-  padding: var(--ant-space-5);
+  padding: 20px var(--ds-page-pad, 24px) 40px;
   min-width: 0;
+  box-sizing: border-box;
+}
+.container-fluid {
+  max-width: none;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px var(--ds-page-pad, 24px) 40px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 /* ---- 21.2 卡片（单层定义，替代旧文件「基础 + 统一美化」两遍覆盖） ---- */
@@ -2558,9 +2604,10 @@ input[type="text"], input[type="password"], input[type="search"], input[type="da
 
 /* ---- 21.13 移动端补充（旧 base 的 640px 规则并入 768px 体系） ---- */
 @media (max-width: 640px) {
-  .container { padding: var(--ant-space-4); }
+  :root { --ds-page-pad: 16px; }
+  .container, .container-fluid { padding: 16px var(--ds-page-pad, 16px) 32px; }
   /* 顶栏内层与正文容器同左右内边距（16px），左右边缘对齐 */
-  .ant-header > .in, .topbar > .in { padding: 0 var(--ant-space-4); }
+  .ant-header > .in, .topbar > .in { padding: 0 var(--ds-page-pad, 16px); }
   th, td { padding: 5px 8px; }
   table { font-size: 12.5px; }
   .card { padding: var(--ant-space-3); margin-bottom: var(--ant-space-3); }
@@ -2605,7 +2652,7 @@ input[type="text"], input[type="password"], input[type="search"], input[type="da
 /* ---- 21.15 极窄屏（<=360px）：容器与顶栏内层同步收紧到 12px。
            必须放在兼容层（21.13 的 640px 规则）之后，否则会被按“后者优先”覆盖 ---- */
 @media (max-width: 360px) {
-  .container { padding: var(--ant-space-4) var(--ant-space-3); }
+  .container, .container-fluid { padding: 16px var(--ant-space-3) 32px; }
   .ant-header > .in, .topbar > .in { padding: 0 var(--ant-space-3); }
   .ant-page-header-actions .ant-btn, .ant-page-header-actions .btn { flex: 1 1 100%; }
 }

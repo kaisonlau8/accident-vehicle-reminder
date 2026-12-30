@@ -172,13 +172,18 @@ def test_topbar_prevents_title_and_userbar_overlap():
     base_html = (web_console.PLUGIN_ROOT / "templates" / "base.html").read_text(encoding="utf-8")
     ds_css = (web_console.PLUGIN_ROOT / "static" / "ds" / "antd-lite.css").read_text(encoding="utf-8")
     assert ".ant-modal-root .ant-modal-mask,\n.ant-modal-root .ant-modal {\n  opacity: 1;\n  transform: none;\n}" in ds_css
-    assert ".nav h1 { font: var(--type-headline); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }" in base_html
-    assert ".nav { position: sticky; top: 0; z-index: var(--ant-z-topbar); }" in base_html
-    assert ".nav-links { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }" in base_html
+    assert "--ds-page-max: 1360px;" in ds_css
+    assert "--ds-page-pad: 24px;" in ds_css
+    assert "--ant-header-height: 56px;" in ds_css
+    assert '<header class="ant-header"><div class="in">' in base_html
+    assert '<nav class="ds-nav" aria-label="主导航">' in base_html
+    assert "max-width: 960px" not in base_html
+    assert "max-width: 1080px" not in base_html
+    assert "max-width: 1280px" not in base_html
     assert ".form-group > label:not(.checkbox)" in base_html
     assert "nav-mode" not in base_html
     assert "当前模式:" not in base_html
-    nav_block = base_html.split('<div class="nav-links"', 1)[1].split('<button type="button" class="nav-toggle"', 1)[0]
+    nav_block = base_html.split('<nav class="ds-nav"', 1)[1].split("</nav>", 1)[0]
     for removed in ('href="/mode"', 'href="/trigger"', 'href="/rules"', "模式切换", "手动触发", "规则管理"):
         assert removed not in nav_block
     for kept in ("仪表盘", "通知管理", "数据查看", "报表下载", "门店联系人", "清理缓存"):

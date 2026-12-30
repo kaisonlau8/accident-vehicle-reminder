@@ -28,13 +28,16 @@
       <span style="color:var(--turquoise); font-weight:600;">自动获取最新工单</span>
     {% endif %}
   </p>
+  {% if nav_perms.can_write_global %}
   <form method="post" action="/mode" data-antd-loading="正在停止定时等候…">
     <input type="hidden" name="action" value="stop">
     <button type="submit" class="btn btn-danger">停止定时等候</button>
   </form>
+  {% endif %}
 </div>
 {% endif %}
 
+{% if nav_perms.can_write_global %}
 <div class="card">
   <h2>定时等候模式</h2>
   <form method="post" action="/mode" data-antd-loading="正在启动定时等候…">
@@ -107,6 +110,7 @@
     <button type="submit" class="btn btn-outline">重置为未启动</button>
   </form>
 </div>
+{% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}

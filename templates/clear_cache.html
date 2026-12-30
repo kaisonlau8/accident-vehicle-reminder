@@ -59,17 +59,21 @@
     </div>
 
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      {% if nav_perms.can_write_global %}
       <button type="button" id="btn-clear-selected" class="btn btn-danger" onclick="clearSelected()">清理选中项</button>
       <button type="button" id="btn-clear-all" class="btn btn-danger" onclick="clearAll()">一键清理全部</button>
+      {% endif %}
       <span id="clear-result" style="color:var(--turquoise); font-size:14px;"></span>
     </div>
   </form>
 </div>
 
+{% if nav_perms.can_write_global %}
 <div class="card">
   <h2>快捷操作</h2>
   <button type="button" id="btn-clear-test" class="btn btn-primary" onclick="clearTestData()" title="告警提醒历史 + 发送记录 + 联系人匹配缓存 + 工单数据快照 + 已生成报表">仅清理测试数据</button>
 </div>
+{% endif %}
 
 {% endblock %}
 {% block scripts %}

@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -28,6 +30,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     send_from_directory,
     url_for,
 )
@@ -110,7 +113,7 @@ def _internal_scheduler_disabled() -> bool:
 
 
 def _init_auth(target_app: Flask, auth_overrides: dict | None = None):
-    """接入 mhero_auth SSO；当 MHERO_AUTH_ACCIDENT=on|audit 且无法导入时强制拒绝启动。"""
+    """接入 mhero_auth SSO（五级角色）；当 MHERO_AUTH_ACCIDENT=on|audit 且无法导入时强制拒绝启动。"""
     mode = (
         os.environ.get("MHERO_AUTH_ACCIDENT")
         or os.environ.get("MHERO_AUTH")
@@ -121,9 +124,34 @@ def _init_auth(target_app: Flask, auth_overrides: dict | None = None):
 
     overrides = {
         "default_mode": "off",
-        "read_role": "user",
+        "read_role": "supervisor",
         "write_role": "admin",
-        "user_get_paths": ["/*"],
+        "user_get_paths": ["/", "/api/status"],
+        "admin_paths": [
+            "/rules",
+            "/rules/*",
+            "/notifications",
+            "/notifications/*",
+            "/api/notifications/*",
+            "/api/todo-settings",
+            "/api/accident/thresholds",
+            "/clear-cache",
+            "/api/clear-cache",
+            "/mode",
+            "/trigger",
+            "/api/run-*",
+            "/api/crawl",
+            "/api/start-scheduler",
+            "/api/stop-scheduler",
+            "/api/import-xlsx",
+            "/api/contacts/national",
+            "/api/contacts/national/*",
+            "/contacts/national/*",
+        ],
+        "supervisor_write_paths": [
+            "/api/contacts/store",
+            "/api/contacts/store/*",
+        ],
         "public_get_paths": ["/healthz", "/static/*", "/ds/*", "/favicon.ico"],
         "userbar": True,
     }
@@ -144,22 +172,173 @@ def _init_auth(target_app: Flask, auth_overrides: dict | None = None):
     return mhero_init_app(target_app, "accident", **overrides)
 
 
-def _is_admin_request() -> bool:
-    sess = getattr(g, "mhero_session", None)
+_VALID_ROLES = frozenset({"admin", "readonly_admin", "supervisor", "store", "user"})
+
+
+def _current_session():
+    return getattr(g, "mhero_session", None)
+
+
+def _effective_role() -> str:
+    sess = _current_session()
     if sess is None:
         auth = app.extensions.get("mhero_auth")
         if auth is not None and auth.effective_mode() == "on":
-            return False
+            return "user"
+        dev_role = (os.getenv("ACCIDENT_DEV_ROLE") or "admin").strip().lower()
+        return dev_role if dev_role in _VALID_ROLES else "admin"
+    if getattr(sess, "via", "") == "auth-off":
+        dev_role = (os.getenv("ACCIDENT_DEV_ROLE") or "admin").strip().lower()
+        return dev_role if dev_role in _VALID_ROLES else "admin"
+    role = str(getattr(sess, "role", "") or "user").strip().lower()
+    return role if role in _VALID_ROLES else "user"
+
+
+def _session_store_codes() -> tuple[str, ...]:
+    sess = _current_session()
+    if sess is not None and getattr(sess, "via", "") != "auth-off":
+        raw = getattr(sess, "store_codes", ()) or ()
+        return tuple(dict.fromkeys(str(c).strip().upper() for c in raw if str(c).strip()))
+    env_raw = (os.getenv("ACCIDENT_DEV_STORE_CODES") or "").strip()
+    if not env_raw:
+        return ()
+    return tuple(dict.fromkeys(x.strip().upper() for x in env_raw.split(",") if x.strip()))
+
+
+def _session_regions() -> tuple[str, ...]:
+    sess = _current_session()
+    if sess is not None and getattr(sess, "via", "") != "auth-off":
+        raw = getattr(sess, "regions", ()) or ()
+        return tuple(dict.fromkeys(str(r).strip() for r in raw if str(r).strip()))
+    env_raw = (os.getenv("ACCIDENT_DEV_REGIONS") or "").strip()
+    if not env_raw:
+        return ()
+    return tuple(dict.fromkeys(x.strip() for x in env_raw.split(",") if x.strip()))
+
+
+def _normalize_region_key(region: str | None) -> str:
+    txt = str(region or "").strip()
+    if not txt:
+        return ""
+    try:
+        from mhero_auth.policy import normalize_region as _nr
+
+        return str(_nr(txt) or txt)
+    except Exception:  # noqa: BLE001
+        return txt
+
+
+def _is_admin_request() -> bool:
+    return _effective_role() == "admin"
+
+
+def _can_view_config() -> bool:
+    return _effective_role() in ("admin", "readonly_admin")
+
+
+def _can_write_region(region: str | None) -> bool:
+    role = _effective_role()
+    if role == "admin":
         return True
-    return str(getattr(sess, "role", "") or "").strip().lower() == "admin"
+    if role != "supervisor":
+        return False
+    sess = _current_session()
+    if sess is not None and getattr(sess, "via", "") != "auth-off" and hasattr(sess, "can_write_region"):
+        return bool(sess.can_write_region(region))
+    norm = _normalize_region_key(region)
+    if not norm:
+        return False
+    return norm in {_normalize_region_key(r) for r in _session_regions()}
+
+
+def _can_read_store(
+    store_code: str | None,
+    store_name: str | None = "",
+    *,
+    local_by_code: dict[str, dict] | None = None,
+    local_by_name: dict[str, dict] | None = None,
+) -> bool:
+    role = _effective_role()
+    if role in ("admin", "readonly_admin", "supervisor"):
+        return True
+    if role != "store":
+        return False
+    allowed = set(_session_store_codes())
+    if not allowed:
+        return False
+    raw_c = str(store_code or "").strip().upper()
+    if raw_c and raw_c in allowed:
+        return True
+    sess = _current_session()
+    if sess is not None and getattr(sess, "via", "") != "auth-off" and hasattr(sess, "can_read_store"):
+        if raw_c and sess.can_read_store(raw_c):
+            return True
+        if store_name and sess.can_read_store(store_name):
+            return True
+    canon_c, _ = _resolve_store_ref(
+        store_code,
+        store_name,
+        local_by_code=local_by_code,
+        local_by_name=local_by_name,
+    )
+    return bool(canon_c and canon_c in allowed)
+
+
+def _record_in_store_scope(
+    record: dict,
+    allowed: set[str],
+    *,
+    local_by_code: dict[str, dict] | None = None,
+    local_by_name: dict[str, dict] | None = None,
+) -> bool:
+    if not allowed:
+        return False
+    raw_c = str(record.get("store_code") or "").strip().upper()
+    if raw_c and raw_c in allowed:
+        return True
+    canon_c, _ = _resolve_store_ref(
+        record.get("store_code"),
+        record.get("store_name"),
+        local_by_code=local_by_code,
+        local_by_name=local_by_name,
+    )
+    return bool(canon_c and canon_c in allowed)
+
+
+def _deny_forbidden(*, as_json: bool = False, message: str = "权限不足"):
+    if as_json:
+        return jsonify({"ok": False, "error": "forbidden", "message": message}), 403
+    abort(403, description=message)
 
 
 def _require_admin_guard(*, as_json: bool = False):
     if _is_admin_request():
         return None
-    if as_json:
-        return jsonify({"ok": False, "error": "forbidden", "message": "仅管理员可修改配置"}), 403
-    abort(403)
+    return _deny_forbidden(as_json=as_json, message="仅管理员可修改配置")
+
+
+def _require_roles(allowed_roles: tuple[str, ...], *, as_json: bool = False, message: str = "权限不足"):
+    if _effective_role() in allowed_roles:
+        return None
+    return _deny_forbidden(as_json=as_json, message=message)
+
+
+def _nav_permissions() -> dict[str, bool]:
+    role = _effective_role()
+    return {
+        "is_admin": role == "admin",
+        "is_readonly_admin": role == "readonly_admin",
+        "is_supervisor": role == "supervisor",
+        "is_store": role == "store",
+        "is_user": role == "user",
+        "can_write_global": role == "admin",
+        "can_view_config": role in ("admin", "readonly_admin"),
+        "show_data": role in ("admin", "readonly_admin", "supervisor", "store"),
+        "show_reports": role in ("admin", "readonly_admin", "supervisor", "store"),
+        "show_contacts": role in ("admin", "readonly_admin", "supervisor"),
+        "show_notifications": role in ("admin", "readonly_admin"),
+        "show_clear_cache": role in ("admin", "readonly_admin"),
+    }
 
 
 _init_auth(app)
@@ -180,6 +359,22 @@ def _block_static_python():
         abort(404)
 
 
+@app.before_request
+def _enforce_role_guards():
+    path = request.path
+    if path in ("/healthz", "/favicon.ico") or path.startswith(("/static/", "/ds/", "/_auth/")):
+        return None
+    role = _effective_role()
+    safe = request.method in ("GET", "HEAD", "OPTIONS")
+    wants_json = path.startswith("/api/")
+    if path == "/notifications" or path.startswith("/notifications/") or path.startswith("/api/notifications/"):
+        if role not in ("admin", "readonly_admin"):
+            return _deny_forbidden(as_json=wants_json, message="仅管理员可访问通知管理")
+        if not safe and role != "admin":
+            return _deny_forbidden(as_json=wants_json, message="仅管理员可修改通知配置")
+    return None
+
+
 _DS_DIR = PLUGIN_ROOT / "static" / "ds"
 _ds_cache: dict[str, str] = {}
 
@@ -196,7 +391,11 @@ for _key, _file in (("ds_css", "antd-lite.css"), ("ds_cards", "cards.js"), ("ds_
 
 @app.context_processor
 def _inject_global_template_vars():
-    return {"mode": scheduler_state.get("mode", "idle")}
+    return {
+        "mode": scheduler_state.get("mode", "idle"),
+        "user_role": _effective_role(),
+        "nav_perms": _nav_permissions(),
+    }
 
 
 # ── 全局状态 ──────────────────────────────────────────────
@@ -790,25 +989,97 @@ def _resolve_vin_owner_fields(
 # ── 页面路由 ──────────────────────────────────────────────
 @app.route("/")
 def dashboard():
+    role = _effective_role()
     snapshot = _find_latest_snapshot()
     alert_history = _load_alert_history()
-    raw_logs = _load_recent_logs(10)
-    stores_config = load_stores_config() if raw_logs else None
+    hub_info = get_hub_status()
+    stores_config = load_stores_config()
     local_by_code, local_by_name = _build_local_store_indexes(stores_config)
     host_hdr = _entity_host_header()
-    log_vins = [
-        str(log.get("vin") or "").strip().upper()
-        for log in raw_logs
-        if str(log.get("vin") or "").strip()
-    ]
-    entity_lookup = _lookup_vehicles_owners(vins=log_vins, host_header=host_hdr) if log_vins else {"by_vin": {}, "by_owner": {}}
-    by_vin = entity_lookup.get("by_vin") or {}
 
-    snap_store_by_vin: dict[str, tuple[str, str]] = {}
+    is_store_role = role == "store"
+    is_user_role = role == "user"
+    allowed_stores = set(_session_store_codes()) if is_store_role else set()
+    store_scope_empty = is_store_role and not allowed_stores
+
+    records: list[dict] = []
     if snapshot:
-        for rec in snapshot.get("records", []):
-            if rec.get("_store_group_status") == "non_store":
-                continue
+        raw_records = [
+            r for r in apply_store_groups_to_records(snapshot.get("records", []))
+            if r.get("_store_group_status") != "non_store"
+        ]
+        if is_store_role:
+            records = (
+                [
+                    r
+                    for r in raw_records
+                    if _record_in_store_scope(
+                        r, allowed_stores, local_by_code=local_by_code, local_by_name=local_by_name
+                    )
+                ]
+                if allowed_stores
+                else []
+            )
+        else:
+            records = raw_records
+
+    accident = [r for r in records if not r.get("is_qc_completed") and r.get("current_stage") != "已作废"]
+    alert_levels = get_overdue_levels()
+    min_threshold = min((lv["threshold"] for lv in alert_levels), default=7)
+    overdue_records = [r for r in accident if int(r.get("days_in_shop") or 0) >= min_threshold]
+
+    snap_info: dict = {}
+    if snapshot and not store_scope_empty:
+        snap_info = {
+            "date": snapshot.get("snapshot_date", ""),
+            "total_records": len(records) if is_store_role else snapshot.get("total_records", len(records)),
+            "accident_records": len(accident) if is_store_role else snapshot.get("accident_records", len(accident)),
+            "overdue_records": len(overdue_records),
+            "regions": len(set(r.get("region", "") for r in records if r.get("region"))),
+            "stores": len(set(r.get("store_code", "") for r in records if r.get("store_code"))),
+        }
+
+    # 普通用户角色（user）仅展示全国/区域/门店汇总统计，严禁展示单车 VIN、车主与发送明细
+    summary_regions: list[dict] = []
+    summary_stores: list[dict] = []
+    if is_user_role and snapshot:
+        reg_agg: dict[str, dict] = {}
+        st_agg: dict[str, dict] = {}
+        for r in accident:
+            reg_name = mask_sensitive_text(str(r.get("region") or "未分区").strip() or "未分区")
+            r_ent = reg_agg.setdefault(reg_name, {"region": reg_name, "active": 0, "overdue": 0})
+            r_ent["active"] += 1
+            if int(r.get("days_in_shop") or 0) >= min_threshold:
+                r_ent["overdue"] += 1
+
+            sc = str(r.get("store_code") or "").strip().upper()
+            sn = mask_sensitive_text(str(r.get("store_name") or sc or "未命名门店").strip())
+            sk = sc or sn
+            s_ent = st_agg.setdefault(sk, {"store_name": sn, "region": reg_name, "active": 0, "overdue": 0})
+            s_ent["active"] += 1
+            if int(r.get("days_in_shop") or 0) >= min_threshold:
+                s_ent["overdue"] += 1
+        summary_regions = sorted(reg_agg.values(), key=lambda x: (-x["overdue"], -x["active"], x["region"]))
+        summary_stores = sorted(st_agg.values(), key=lambda x: (-x["overdue"], -x["active"], x["store_name"]))
+
+    recent_logs: list[dict] = []
+    scoped_vins = {str(r.get("vin") or "").strip().upper() for r in records if str(r.get("vin") or "").strip()}
+    if not is_user_role and not store_scope_empty:
+        raw_logs = _load_recent_logs(60 if is_store_role else 10)
+        log_vins = [
+            str(log.get("vin") or "").strip().upper()
+            for log in raw_logs
+            if str(log.get("vin") or "").strip()
+        ]
+        entity_lookup = (
+            _lookup_vehicles_owners(vins=log_vins, host_header=host_hdr)
+            if log_vins
+            else {"by_vin": {}, "by_owner": {}}
+        )
+        by_vin = entity_lookup.get("by_vin") or {}
+
+        snap_store_by_vin: dict[str, tuple[str, str]] = {}
+        for rec in records:
             rvin = str(rec.get("vin") or "").strip().upper()
             if rvin:
                 snap_store_by_vin[rvin] = (
@@ -816,68 +1087,66 @@ def dashboard():
                     str(rec.get("store_name") or "").strip(),
                 )
 
-    recent_logs = []
-    for log in raw_logs:
-        item = dict(log)
-        item["recipient_name"] = mask_sensitive_text(
-            resolve_person_name(
-                open_id=str(item.get("open_id") or ""),
-                phone=str(item.get("phone") or ""),
-                name=str(item.get("recipient_name") or ""),
-                stores_config=stores_config,
+        for log in raw_logs:
+            item = dict(log)
+            entity_fields = _resolve_vin_owner_fields(
+                item.get("vin"),
+                by_vin,
+                host_header=host_hdr,
             )
-            or "外部接收人"
-        )
-        if item.get("phone"):
-            item["phone"] = mask_phone(item.get("phone"))
-        if item.get("error"):
-            item["error"] = mask_sensitive_text(item.get("error"))
-        if item.get("todo_error"):
-            item["todo_error"] = mask_sensitive_text(item.get("todo_error"))
-        entity_fields = _resolve_vin_owner_fields(
-            item.get("vin"),
-            by_vin,
-            host_header=host_hdr,
-        )
-        entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
-        item.update(entity_fields)
+            vin_u = entity_fields.get("vin_display") or ""
+            vinfo = by_vin.get(vin_u) if vin_u and isinstance(by_vin.get(vin_u), dict) else {}
+            snap_sc, snap_sn = snap_store_by_vin.get(vin_u, ("", ""))
+            raw_sc = str(item.get("store_code") or snap_sc or vinfo.get("store_code") or "").strip()
+            raw_sn = str(item.get("store_name") or snap_sn or vinfo.get("store_name") or "").strip()
+            canon_code, canon_name = _resolve_store_ref(
+                raw_sc,
+                raw_sn,
+                local_by_code=local_by_code,
+                local_by_name=local_by_name,
+            )
+            if is_store_role:
+                if (
+                    canon_code not in allowed_stores
+                    and raw_sc.upper() not in allowed_stores
+                    and (not vin_u or vin_u not in scoped_vins)
+                ):
+                    continue
+            item["recipient_name"] = mask_sensitive_text(
+                resolve_person_name(
+                    open_id=str(item.get("open_id") or ""),
+                    phone=str(item.get("phone") or ""),
+                    name=str(item.get("recipient_name") or ""),
+                    stores_config=stores_config,
+                )
+                or "外部接收人"
+            )
+            if item.get("phone"):
+                item["phone"] = mask_phone(item.get("phone"))
+            if item.get("error"):
+                item["error"] = mask_sensitive_text(item.get("error"))
+            if item.get("todo_error"):
+                item["todo_error"] = mask_sensitive_text(item.get("todo_error"))
+            entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
+            item.update(entity_fields)
+            item["store_code_canon"] = canon_code
+            item["store_name_display"] = mask_sensitive_text(canon_name or raw_sn or canon_code)
+            item["store_href"] = _local_store_href(canon_code)
+            recent_logs.append(item)
+        if is_store_role:
+            recent_logs = recent_logs[-10:]
 
-        vin_u = entity_fields.get("vin_display") or ""
-        vinfo = by_vin.get(vin_u) if vin_u and isinstance(by_vin.get(vin_u), dict) else {}
-        snap_sc, snap_sn = snap_store_by_vin.get(vin_u, ("", ""))
-        raw_sc = str(item.get("store_code") or snap_sc or vinfo.get("store_code") or "").strip()
-        raw_sn = str(item.get("store_name") or snap_sn or vinfo.get("store_name") or "").strip()
-        canon_code, canon_name = _resolve_store_ref(
-            raw_sc,
-            raw_sn,
-            local_by_code=local_by_code,
-            local_by_name=local_by_name,
-        )
-        item["store_code_canon"] = canon_code
-        item["store_name_display"] = mask_sensitive_text(canon_name or raw_sn or canon_code)
-        item["store_href"] = _local_store_href(canon_code)
-        recent_logs.append(item)
-    hub_info = get_hub_status()
-
-    snap_info = {}
-    if snapshot:
-        records = [
-            r for r in apply_store_groups_to_records(snapshot.get("records", []))
-            if r.get("_store_group_status") != "non_store"
-        ]
-        accident = [r for r in records if not r.get("is_qc_completed") and r.get("current_stage") != "已作废"]
-        snap_info = {
-            "date": snapshot.get("snapshot_date", ""),
-            "total_records": snapshot.get("total_records", len(records)),
-            "accident_records": snapshot.get("accident_records", len(accident)),
-            "regions": len(set(r.get("region", "") for r in records if r.get("region"))),
-            "stores": len(set(r.get("store_code", "") for r in records if r.get("store_code"))),
+    if is_store_role:
+        scoped_hist = {v: h for v, h in alert_history.items() if str(v).strip().upper() in scoped_vins} if allowed_stores else {}
+        history_info = {
+            "vin_count": len(scoped_hist),
+            "total_alerts": sum(v.get("alert_count", 0) for v in scoped_hist.values()),
         }
-
-    history_info = {
-        "vin_count": len(alert_history),
-        "total_alerts": sum(v.get("alert_count", 0) for v in alert_history.values()),
-    }
+    else:
+        history_info = {
+            "vin_count": len(alert_history),
+            "total_alerts": sum(v.get("alert_count", 0) for v in alert_history.values()),
+        }
 
     mode = scheduler_state["mode"]
     skip_crawl = bool(scheduler_state.get("skip_crawl", False))
@@ -888,6 +1157,10 @@ def dashboard():
         snap_info=snap_info,
         history_info=history_info,
         recent_logs=recent_logs,
+        summary_regions=summary_regions,
+        summary_stores=summary_stores,
+        min_threshold=min_threshold,
+        store_scope_empty=store_scope_empty,
         mode=mode,
         skip_crawl=skip_crawl,
         task_status=task_status,
@@ -897,6 +1170,9 @@ def dashboard():
 @app.route("/mode", methods=["GET", "POST"])
 def mode_page():
     if request.method == "POST":
+        denied = _require_admin_guard(as_json=False)
+        if denied is not None:
+            return denied
         action = request.form.get("action")
 
         if action == "test":
@@ -937,6 +1213,9 @@ def mode_page():
             _set_accident_scheduler_enabled(False, skip_crawl=False)
             return redirect(url_for("dashboard"))
 
+    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可查看运行模式")
+    if denied is not None:
+        return denied
     return render_template(
         "mode.html",
         mode=scheduler_state["mode"],
@@ -967,6 +1246,9 @@ def healthz():
 @app.route("/rules")
 def rules_page():
     """旧规则管理入口已合并至统一「通知管理」，保留 302 跳转兼容历史书签。"""
+    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可访问规则与通知管理")
+    if denied is not None:
+        return denied
     return redirect("/notifications", code=302)
 
 
@@ -988,6 +1270,9 @@ def rules_todo_settings():
 @app.route("/api/todo-settings", methods=["GET", "POST"])
 def api_todo_settings():
     if request.method == "GET":
+        denied = _require_roles(("admin", "readonly_admin"), as_json=True, message="仅管理员可查看通知配置")
+        if denied is not None:
+            return denied
         return jsonify({"ok": True, **load_todo_config()})
     denied = _require_admin_guard(as_json=True)
     if denied is not None:
@@ -1008,6 +1293,9 @@ def api_todo_settings():
 @app.route("/api/accident/thresholds", methods=["GET", "POST"])
 def api_accident_thresholds():
     if request.method == "GET":
+        denied = _require_roles(("admin", "readonly_admin"), as_json=True, message="仅管理员可查看阈值配置")
+        if denied is not None:
+            return denied
         meta = load_overdue_thresholds_meta()
         return jsonify(
             {
@@ -1039,6 +1327,9 @@ def api_accident_thresholds():
 @app.route("/rules/edit/<int:rule_id>", methods=["GET", "POST"])
 def rules_edit(rule_id):
     if request.method == "GET":
+        denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可查看规则配置")
+        if denied is not None:
+            return denied
         return redirect("/notifications", code=302)
 
     denied = _require_admin_guard(as_json=False)
@@ -1094,6 +1385,9 @@ def rules_edit(rule_id):
 
 @app.route("/trigger")
 def trigger_page():
+    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可访问手动触发页面")
+    if denied is not None:
+        return denied
     xlsx_files = []
     if OUTPUT_DIR.exists():
         for f in sorted(OUTPUT_DIR.glob("maintenance_orders_*.xlsx"), reverse=True):
@@ -1109,14 +1403,54 @@ def trigger_page():
 
 @app.route("/data")
 def data_page():
+    denied = _require_roles(
+        ("admin", "readonly_admin", "supervisor", "store"),
+        as_json=False,
+        message="当前账号无权查看单车工单明细",
+    )
+    if denied is not None:
+        return denied
+
+    role = _effective_role()
+    is_store_role = role == "store"
+    allowed_stores = set(_session_store_codes()) if is_store_role else set()
+    if is_store_role and not allowed_stores:
+        return render_template(
+            "data.html",
+            snap_info=None,
+            overdue=[],
+            alert_history={},
+            store_scope_empty=True,
+        )
+
     snapshot = _find_latest_snapshot()
     if not snapshot:
-        return render_template("data.html", snap_info=None, overdue=[], alert_history={})
+        return render_template(
+            "data.html",
+            snap_info=None,
+            overdue=[],
+            alert_history={},
+            store_scope_empty=False,
+        )
 
-    records = [
+    stores_config = load_stores_config()
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
+
+    raw_records = [
         r for r in apply_store_groups_to_records(snapshot.get("records", []))
         if r.get("_store_group_status") != "non_store"
     ]
+    if is_store_role:
+        records = [
+            r
+            for r in raw_records
+            if _record_in_store_scope(
+                r, allowed_stores, local_by_code=local_by_code, local_by_name=local_by_name
+            )
+        ]
+    else:
+        records = raw_records
+
     active = [r for r in records if not r.get("is_qc_completed") and r.get("current_stage") != "已作废"]
     alert_levels = get_overdue_levels()
     min_threshold = min((lv["threshold"] for lv in alert_levels), default=7)
@@ -1135,9 +1469,6 @@ def data_page():
         else {"by_vin": {}, "by_owner": {}}
     )
     by_vin = entity_lookup.get("by_vin") or {}
-
-    stores_config = load_stores_config()
-    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
 
     for v in overdue:
         days = v.get("days_in_shop", 0)
@@ -1190,16 +1521,133 @@ def data_page():
         overdue=overdue,
         alert_history=alert_history,
         min_threshold=min_threshold,
+        store_scope_empty=False,
     )
+
+
+_STORE_REPORT_NAME_RE = re.compile(r"^store_([^_]+)_.*\.xlsx$", re.IGNORECASE)
+
+
+def _store_report_allowed(filename: str, allowed_codes: set[str]) -> bool:
+    if not allowed_codes:
+        return False
+    m = _STORE_REPORT_NAME_RE.match(str(filename or "").strip())
+    if not m:
+        return False
+    file_code = m.group(1).strip().upper()
+    if file_code in allowed_codes:
+        return True
+    canon, _ = _resolve_store_ref(file_code, "")
+    return bool(canon and canon in allowed_codes)
 
 
 @app.route("/reports")
 def reports_page():
-    return render_template("reports.html", reports=_list_reports())
+    denied = _require_roles(
+        ("admin", "readonly_admin", "supervisor", "store"),
+        as_json=False,
+        message="当前账号无权查看报表下载",
+    )
+    if denied is not None:
+        return denied
+    role = _effective_role()
+    all_reports = _list_reports()
+    if role == "store":
+        allowed = set(_session_store_codes())
+        reports = [r for r in all_reports if _store_report_allowed(r["name"], allowed)]
+        return render_template(
+            "reports.html",
+            reports=reports,
+            store_scope_empty=not allowed,
+            can_export_own_store=bool(allowed),
+        )
+    return render_template(
+        "reports.html",
+        reports=all_reports,
+        store_scope_empty=False,
+        can_export_own_store=False,
+    )
+
+
+@app.route("/reports/export-my-stores")
+def reports_export_my_stores():
+    denied = _require_roles(
+        ("admin", "readonly_admin", "supervisor", "store"),
+        as_json=False,
+        message="当前账号无权导出报表",
+    )
+    if denied is not None:
+        return denied
+    role = _effective_role()
+    allowed = set(_session_store_codes()) if role == "store" else set()
+    if role == "store" and not allowed:
+        abort(403, description="当前账号未绑定门店，无法导出本店报表")
+
+    import openpyxl
+
+    snapshot = _find_latest_snapshot()
+    stores_config = load_stores_config()
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
+    snap_date = str((snapshot or {}).get("snapshot_date") or beijing_strftime("%Y-%m-%d"))
+    raw_records = (
+        [
+            r for r in apply_store_groups_to_records(snapshot.get("records", []))
+            if r.get("_store_group_status") != "non_store"
+        ]
+        if snapshot
+        else []
+    )
+    if role == "store":
+        records = [
+            r
+            for r in raw_records
+            if _record_in_store_scope(
+                r, allowed, local_by_code=local_by_code, local_by_name=local_by_name
+            )
+        ]
+    else:
+        records = raw_records
+    active = [r for r in records if not r.get("is_qc_completed") and r.get("current_stage") != "已作废"]
+    active.sort(key=lambda r: int(r.get("days_in_shop") or 0), reverse=True)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "本店在修事故车明细"
+    ws.append(["门店编码", "门店名称", "区域", "VIN", "车型", "进店时间", "在店天数", "当前节点"])
+    for r in active:
+        ws.append([
+            str(r.get("store_code") or "").strip(),
+            mask_sensitive_text(str(r.get("store_name") or "").strip()),
+            mask_sensitive_text(str(r.get("region") or "").strip()),
+            str(r.get("vin") or "").strip().upper(),
+            mask_sensitive_text(str(r.get("vehicle_model") or "").strip()),
+            str(r.get("entry_date") or "").strip(),
+            int(r.get("days_in_shop") or 0),
+            mask_sensitive_text(str(r.get("current_stage") or "").strip()),
+        ])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"store_accident_orders_{snap_date}.xlsx",
+    )
 
 
 @app.route("/reports/download/<filename>")
 def reports_download(filename):
+    denied = _require_roles(
+        ("admin", "readonly_admin", "supervisor", "store"),
+        as_json=False,
+        message="当前账号无权下载报表",
+    )
+    if denied is not None:
+        return denied
+    if _effective_role() == "store":
+        if not _store_report_allowed(filename, set(_session_store_codes())):
+            abort(403, description="门店角色仅可下载本店报表文件")
     return send_from_directory(str(REPORTS_DIR), filename)
 
 
@@ -1297,8 +1745,66 @@ def _delete_national_recipient(key: str) -> bool:
     return False
 
 
+def _upsert_store_contact_override(
+    *,
+    store_code: str,
+    manager_name: str = "",
+    open_id: str = "",
+    phone: str = "",
+    action: str = "save",
+) -> tuple[bool, str, dict]:
+    clean_code = str(store_code or "").strip().upper()
+    if not clean_code:
+        return False, "缺少门店编码", {}
+
+    stores_data = _load_stores_json()
+    overrides = stores_data.get("store_contact_overrides")
+    if not isinstance(overrides, dict):
+        overrides = {}
+
+    if action == "clear":
+        overrides[clean_code] = {"service_manager": {"name": "", "phone": "", "open_id": ""}, "service_managers": []}
+        stores_data["store_contact_overrides"] = overrides
+        _save_stores_json(stores_data)
+        return True, "", {"code": clean_code, "manager": "", "manager_ok": False}
+
+    clean_name = str(manager_name or "").strip()
+    clean_oid = str(open_id or "").strip()
+    clean_phone = str(phone or "").replace("+86-", "").replace("+86", "").replace(" ", "").replace("-", "").strip()
+    if not clean_name:
+        return False, "请输入售后负责人姓名", {}
+    if not clean_oid and clean_phone:
+        from feishu_client import resolve_phone_to_open_id
+
+        try:
+            clean_oid = resolve_phone_to_open_id(clean_phone) or ""
+        except Exception:  # noqa: BLE001
+            clean_oid = ""
+    if not clean_oid and not clean_phone:
+        return False, "请从员工目录选择人员，或填写 11 位手机号", {}
+
+    person = {"name": clean_name, "phone": clean_phone, "open_id": clean_oid}
+    overrides[clean_code] = {"service_manager": person, "service_managers": [person]}
+    stores_data["store_contact_overrides"] = overrides
+    _save_stores_json(stores_data)
+    return True, "", {
+        "code": clean_code,
+        "manager": mask_sensitive_text(clean_name),
+        "open_id": clean_oid,
+        "manager_ok": bool(clean_oid or clean_phone),
+    }
+
+
 @app.route("/contacts")
 def contacts_page():
+    denied = _require_roles(
+        ("admin", "readonly_admin", "supervisor"),
+        as_json=False,
+        message="当前账号无权查看门店联系人",
+    )
+    if denied is not None:
+        return denied
+
     stores_config = load_stores_config()
     stores = stores_config.get("stores", {})
     regions = stores_config.get("regions", {})
@@ -1306,6 +1812,7 @@ def contacts_page():
     local_by_code, local_by_name = _build_local_store_indexes(stores_config)
 
     store_list = []
+    any_store_editable = False
     for code, info in stores.items():
         manager = info.get("service_manager") or {}
         supervisor = info.get("supervisor") or {}
@@ -1316,21 +1823,28 @@ def contacts_page():
             local_by_name=local_by_name,
         )
         eff_code = canon_code or str(code or "").strip().upper()
+        region_val = str(info.get("region", "") or "").strip()
+        can_edit_store = _can_write_region(region_val)
+        if can_edit_store:
+            any_store_editable = True
         store_list.append(
             {
                 "code": eff_code or code,
                 "store_href": _local_store_href(eff_code),
                 "name": mask_sensitive_text(info.get("name", "") or canon_name),
-                "region": mask_sensitive_text(info.get("region", "")),
+                "region": mask_sensitive_text(region_val),
                 "supervisor": mask_sensitive_text(supervisor.get("name", "")),
                 "manager": mask_sensitive_text(manager.get("name", "")),
+                "manager_open_id": str(manager.get("open_id") or ""),
                 "manager_ok": bool(manager.get("open_id") or manager.get("phone")),
+                "can_edit_store": can_edit_store,
             }
         )
     store_list.sort(key=lambda s: (s["region"], s["code"]))
 
     national_list = _national_items_for_ui(stores_config)
     staff_options = build_staff_directory(stores_config)
+    can_edit_national = _is_admin_request()
 
     return render_template(
         "contacts.html",
@@ -1339,12 +1853,58 @@ def contacts_page():
         national=national,
         national_list=national_list,
         staff_options=staff_options,
-        can_edit=_is_admin_request(),
+        can_edit=can_edit_national,
+        can_edit_national=can_edit_national,
+        can_edit_any_store=any_store_editable,
     )
+
+
+@app.route("/api/contacts/store", methods=["POST"])
+def api_contacts_store_update():
+    denied = _require_roles(("admin", "supervisor"), as_json=True, message="仅管理员或所辖区域督导可维护门店联系人")
+    if denied is not None:
+        return denied
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "请求参数格式不正确"}), 400
+    raw_code = str(payload.get("code") or payload.get("store_code") or "").strip().upper()
+    if not raw_code:
+        return jsonify({"ok": False, "error": "缺少门店编码"}), 400
+
+    stores_config = load_stores_config()
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
+    target = local_by_code.get(raw_code)
+    target_region = str((target or {}).get("region") or "").strip()
+    if not target_region:
+        detail = _lookup_store_detail(raw_code, host_header=_entity_host_header())
+        target_region = str(detail.get("region") or "").strip()
+    if not target_region and target is None:
+        return jsonify({"ok": False, "error": "未找到对应门店"}), 404
+    if not _can_write_region(target_region):
+        return jsonify({"ok": False, "error": "forbidden", "message": "仅可维护所辖售后区域内的门店联系人"}), 403
+
+    ok, err, item = _upsert_store_contact_override(
+        store_code=raw_code,
+        manager_name=str(payload.get("manager_name") or payload.get("name") or ""),
+        open_id=str(payload.get("open_id") or ""),
+        phone=str(payload.get("phone") or ""),
+        action=str(payload.get("action") or "save").strip().lower(),
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "item": item})
 
 
 @app.route("/stores/<store_code>")
 def store_detail_page(store_code: str):
+    denied = _require_roles(
+        ("admin", "readonly_admin", "supervisor", "store"),
+        as_json=False,
+        message="当前账号无权查看单店工单明细",
+    )
+    if denied is not None:
+        return denied
+
     raw_code = str(store_code or "").strip().upper()
     host_hdr = _entity_host_header()
     stores_config = load_stores_config()
@@ -1356,6 +1916,14 @@ def store_detail_page(store_code: str):
     local_store = local_by_code.get(canon_code) or local_by_code.get(raw_code)
     if local_store is None and detail.get("name"):
         local_store = local_by_name.get(str(detail.get("name") or "").strip())
+
+    if _effective_role() == "store":
+        store_name_probe = str(detail.get("name") or (local_store or {}).get("name") or "").strip()
+        if not (
+            _can_read_store(canon_code, store_name_probe, local_by_code=local_by_code, local_by_name=local_by_name)
+            or _can_read_store(raw_code, store_name_probe, local_by_code=local_by_code, local_by_name=local_by_name)
+        ):
+            abort(403, description="门店角色仅可查看所属门店数据")
 
     match_codes = {c for c in (raw_code, canon_code, str((local_store or {}).get("code") or "").strip().upper()) if c}
     legacy_code = str(detail.get("legacy_code") or "").strip().upper()
@@ -1560,12 +2128,18 @@ def store_detail_page(store_code: str):
 
 @app.route("/clear-cache")
 def clear_cache_page():
+    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可访问清理缓存页面")
+    if denied is not None:
+        return denied
     return render_template("clear_cache.html")
 
 
 @app.route("/api/contacts/national", methods=["GET", "POST"])
 def api_contacts_national():
     if request.method == "GET":
+        denied = _require_roles(("admin", "readonly_admin"), as_json=True, message="仅管理员可查看全国收件人接口")
+        if denied is not None:
+            return denied
         stores_config = load_stores_config()
         return jsonify(
             {
@@ -1631,9 +2205,11 @@ def contacts_national_delete():
 # ── API 路由 ──────────────────────────────────────────────
 @app.route("/api/status")
 def api_status():
+    role = _effective_role()
     snapshot = _find_latest_snapshot()
     alert_history = _load_alert_history()
     hub_info = get_hub_status()
+    show_logs = role in ("admin", "readonly_admin", "supervisor")
 
     return jsonify(
         {
@@ -1641,10 +2217,14 @@ def api_status():
             "dms_hub": hub_info,
             "snapshot_date": snapshot.get("snapshot_date", "") if snapshot else (hub_info.get("snapshot_date") or ""),
             "task_running": task_status["running"],
-            "task_name": task_status["task"],
-            "task_started": task_status["started_at"],
-            "task_log_tail": [_sanitize_ui_text(line) for line in (task_status["log_lines"][-10:] if task_status["log_lines"] else [])],
-            "alert_vin_count": len(alert_history),
+            "task_name": task_status["task"] if show_logs else "",
+            "task_started": task_status["started_at"] if show_logs else "",
+            "task_log_tail": (
+                [_sanitize_ui_text(line) for line in (task_status["log_lines"][-10:] if task_status["log_lines"] else [])]
+                if show_logs
+                else []
+            ),
+            "alert_vin_count": len(alert_history) if role != "store" else 0,
             "next_fire": (
                 _compute_next_fire_label()
                 if (scheduler_state["mode"] == "scheduled" and _internal_scheduler_disabled())
@@ -1658,6 +2238,9 @@ def api_status():
 
 @app.route("/api/run-test", methods=["POST"])
 def api_run_test():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     test_phone = request.json.get("test_phone", _DEFAULT_TEST_PHONE) if request.json else _DEFAULT_TEST_PHONE
     skip_crawl = request.json.get("skip_crawl", False) if request.json else False
 
@@ -1673,6 +2256,9 @@ def api_run_test():
 
 @app.route("/api/run-morning", methods=["POST"])
 def api_run_morning():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     skip_crawl = request.json.get("skip_crawl", False) if request.json else False
     success = _run_in_thread(_run_morning, "10:00任务", kwargs={"skip_crawl": skip_crawl})
     return jsonify({"started": success})
@@ -1680,6 +2266,9 @@ def api_run_morning():
 
 @app.route("/api/run-evening", methods=["POST"])
 def api_run_evening():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     skip_crawl = request.json.get("skip_crawl", False) if request.json else False
     success = _run_in_thread(_run_evening, "17:00报表", kwargs={"skip_crawl": skip_crawl})
     return jsonify({"started": success})
@@ -1688,6 +2277,9 @@ def api_run_evening():
 @app.route("/api/crawl", methods=["POST"])
 def api_crawl():
     """请求数据中台更新最新维修工单并生成本地快照。"""
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     success = _run_in_thread(_crawl_only, "更新维修工单数据")
     return jsonify({"started": success})
 
@@ -1744,6 +2336,9 @@ def _start_accident_scheduler(skip_crawl: bool = False) -> bool:
 
 @app.route("/api/start-scheduler", methods=["POST"])
 def api_start_scheduler():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     if scheduler_state["mode"] == "scheduled":
         return jsonify({"error": "定时等候已在运行", "skip_crawl": bool(scheduler_state.get("skip_crawl", False))})
     skip_crawl = bool(request.json.get("skip_crawl", False)) if request.json else False
@@ -1753,6 +2348,9 @@ def api_start_scheduler():
 
 @app.route("/api/stop-scheduler", methods=["POST"])
 def api_stop_scheduler():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     _stop_scheduler()
     _set_accident_scheduler_enabled(False, skip_crawl=False)
     return jsonify({"stopped": True})
@@ -1760,6 +2358,9 @@ def api_stop_scheduler():
 
 @app.route("/api/import-xlsx", methods=["POST"])
 def api_import_xlsx():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     filename = request.json.get("filename", "") if request.json else ""
     if not filename:
         return jsonify({"error": "请选择要导入的文件"}), 400
@@ -1772,6 +2373,9 @@ def api_import_xlsx():
 
 @app.route("/api/clear-cache", methods=["POST"])
 def api_clear_cache():
+    denied = _require_admin_guard(as_json=True)
+    if denied is not None:
+        return denied
     targets = request.json.get("targets", []) if request.json else []
     if not targets:
         return jsonify({"error": "未指定清除项"}), 400

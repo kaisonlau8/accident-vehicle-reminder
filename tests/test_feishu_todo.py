@@ -724,7 +724,8 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
     assert web_console.scheduler_state["scheduler_thread"] is None
     assert web_console._accident_scheduler_flag() == {"enabled": True, "skip_crawl": True}
 
-    # 2) 使用真实 mhero_auth (mode=on) 与 service_tokens 验证 user(只读 403) / admin(可写) / 匿名(/healthz 200)
+    # 2) 使用真实 mhero_auth (mode=on) 与 service_tokens 验证 readonly_admin(只读 200 / 写 403) / user(配置与明细 403) / admin(可写) / 匿名(/healthz 200)
+    ro_tok = "tok_accident_readonly_admin_123456"
     user_tok = "tok_accident_readonly_user_123456"
     admin_tok = "tok_accident_admin_writer_987654"
     monkeypatch.setenv("MHERO_AUTH_ACCIDENT", "on")
@@ -735,25 +736,11 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
     monkeypatch.setenv("MHERO_AUTH_ACCIDENT_SESSION_SECRET", "session-secret-0123456789abcdef0123456789")
     monkeypatch.setenv(
         "MHERO_AUTH_ACCIDENT_SERVICE_TOKENS",
-        f"ro-user:user:{user_tok},adm-user:admin:{admin_tok}",
+        f"ro-adm:readonly_admin:{ro_tok},ro-user:user:{user_tok},adm-user:admin:{admin_tok}",
     )
-
-    from mhero_auth.core import AuthConfig, Authenticator
 
     old_auth = web_console.app.extensions.get("mhero_auth")
-    live_auth = Authenticator(
-        AuthConfig.from_env(
-            "accident",
-            default_mode="off",
-            read_role="user",
-            write_role="admin",
-            user_get_paths=["/*"],
-            public_get_paths=["/healthz", "/static/*", "/ds/*", "/favicon.ico"],
-        )
-    )
-    # 替换 app 的 auth 实例（测试结束自动恢复）
-    monkeypatch.setitem(web_console.app.extensions, "mhero_auth", live_auth)
-    # _mhero_auth_gate 闭包捕获了初始 auth；构建独立 Flask 测试壳或复用真实 init_app
+    # _mhero_auth_gate 闭包捕获了初始 auth；构建独立 Flask 测试壳复用真实 _init_auth
     from flask import Flask
 
     test_app = Flask(
@@ -766,6 +753,7 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
     test_app.context_processor(web_console._inject_global_template_vars)
     monkeypatch.setattr(web_console, "app", test_app)
     web_console._init_auth(test_app)
+    test_app.before_request(web_console._enforce_role_guards)
     test_app.add_url_rule("/healthz", "healthz", web_console.healthz)
     test_app.add_url_rule("/rules", "rules_page", web_console.rules_page)
     test_app.add_url_rule("/rules/edit/<int:rule_id>", "rules_edit", web_console.rules_edit, methods=["GET", "POST"])
@@ -807,29 +795,37 @@ def test_web_todo_settings_healthz_internal_scheduler_and_mhero_auth_rbac(env_se
         assert client.get("/api/todo-settings").status_code == 401
         assert client.get("/rules").status_code == 302
 
-        # user 角色：可读 /notifications、/api/todo-settings、/api/accident/thresholds；/rules 302 跳转至 /notifications；所有写接口 403
+        # readonly_admin 角色：可读 /notifications、/api/todo-settings、/api/accident/thresholds；/rules 302 跳转至 /notifications；所有写接口 403
+        ro_hdr = {"Authorization": f"Bearer {ro_tok}"}
+        r_ro_get = client.get("/api/todo-settings", headers=ro_hdr)
+        assert r_ro_get.status_code == 200
+        assert r_ro_get.get_json() == {"ok": True, "todo_for_supervisor": False, "todo_for_store": True}
+
+        r_ro_rules = client.get("/rules", headers=ro_hdr)
+        assert r_ro_rules.status_code == 302
+        assert "/notifications" in (r_ro_rules.headers.get("Location") or "")
+
+        r_ro_notif = client.get("/notifications", headers=ro_hdr)
+        assert r_ro_notif.status_code == 200
+        html_ro = r_ro_notif.get_data(as_text=True)
+        assert 'id="acc-th-meta">只读<' in html_ro
+        assert 'id="acc-th-save"' not in html_ro
+
+        for hdr in (ro_hdr, {"Authorization": f"Bearer {user_tok}"}):
+            assert client.post("/api/todo-settings", json={"todo_for_supervisor": True}, headers=hdr).status_code == 403
+            assert client.post("/rules/todo-settings", data={"todo_for_supervisor": "1"}, headers=hdr).status_code == 403
+            assert client.post("/rules/edit/1", data={"name": "hack"}, headers=hdr).status_code == 403
+            assert client.post("/api/accident/thresholds", json={"thresholds": [5, 9, 13]}, headers=hdr).status_code == 403
+            assert client.post("/api/contacts/national", json={"name": "x", "open_id": "ou_1"}, headers=hdr).status_code == 403
+            assert client.post("/api/contacts/national/delete", json={"key": "x"}, headers=hdr).status_code == 403
+            assert client.post("/api/notifications/rules", json={"id": "accident_overdue_alert", "name": "x"}, headers=hdr).status_code == 403
+
+        # user 角色：禁止访问 /rules、/notifications、/api/todo-settings、/api/accident/thresholds（均 403）
         u_hdr = {"Authorization": f"Bearer {user_tok}"}
-        r_u_get = client.get("/api/todo-settings", headers=u_hdr)
-        assert r_u_get.status_code == 200
-        assert r_u_get.get_json() == {"ok": True, "todo_for_supervisor": False, "todo_for_store": True}
-
-        r_u_rules = client.get("/rules", headers=u_hdr)
-        assert r_u_rules.status_code == 302
-        assert "/notifications" in (r_u_rules.headers.get("Location") or "")
-
-        r_u_notif = client.get("/notifications", headers=u_hdr)
-        assert r_u_notif.status_code == 200
-        html_u = r_u_notif.get_data(as_text=True)
-        assert 'id="acc-th-meta">只读<' in html_u
-        assert 'id="acc-th-save"' not in html_u
-
-        assert client.post("/api/todo-settings", json={"todo_for_supervisor": True}, headers=u_hdr).status_code == 403
-        assert client.post("/rules/todo-settings", data={"todo_for_supervisor": "1"}, headers=u_hdr).status_code == 403
-        assert client.post("/rules/edit/1", data={"name": "hack"}, headers=u_hdr).status_code == 403
-        assert client.post("/api/accident/thresholds", json={"thresholds": [5, 9, 13]}, headers=u_hdr).status_code == 403
-        assert client.post("/api/contacts/national", json={"name": "x", "open_id": "ou_1"}, headers=u_hdr).status_code == 403
-        assert client.post("/api/contacts/national/delete", json={"key": "x"}, headers=u_hdr).status_code == 403
-        assert client.post("/api/notifications/rules", json={"id": "accident_overdue_alert", "name": "x"}, headers=u_hdr).status_code == 403
+        assert client.get("/rules", headers=u_hdr).status_code == 403
+        assert client.get("/notifications", headers=u_hdr).status_code == 403
+        assert client.get("/api/todo-settings", headers=u_hdr).status_code == 403
+        assert client.get("/api/accident/thresholds", headers=u_hdr).status_code == 403
 
         # admin 角色：可写 /api/todo-settings、/rules/todo-settings 与 /api/accident/thresholds，且双向同步
         a_hdr = {"Authorization": f"Bearer {admin_tok}"}

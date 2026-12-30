@@ -31,11 +31,11 @@
   <div class="table-scroll" role="region" aria-label="门店列表（可横向滚动）" tabindex="0">
   <table data-ds-primary>
     <thead>
-      <tr><th>店代码</th><th>店名称</th><th>区域</th><th>督导</th><th>售后负责人</th></tr>
+      <tr><th>店代码</th><th>店名称</th><th>区域</th><th>督导</th><th>售后负责人</th>{% if can_edit_any_store %}<th>操作</th>{% endif %}</tr>
     </thead>
-    <tbody>
+    <tbody id="store-contacts-tbody">
     {% for s in store_list %}
-    <tr>
+    <tr data-store-row="{{ s.code | e }}">
       <td>
         {% if s.store_href and s.code %}
           <a class="entity-link entity-link-vin" href="{{ s.store_href }}" data-ds-link="off">{{ s.code }}</a>
@@ -52,7 +52,20 @@
       </td>
       <td>{{ s.region }}</td>
       <td>{{ s.supervisor }}</td>
-      <td>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
+      <td data-store-mgr>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
+      {% if can_edit_any_store %}
+      <td>
+        {% if s.can_edit_store %}
+          <button type="button" class="btn btn-outline btn-sm"
+            data-store-edit="{{ s.code | e }}"
+            data-store-name="{{ s.name | e }}"
+            data-store-mgr-name="{{ s.manager | e }}"
+            data-store-mgr-oid="{{ s.manager_open_id | e }}">编辑</button>
+        {% else %}
+          <span style="color:var(--gray);">—</span>
+        {% endif %}
+      </td>
+      {% endif %}
     </tr>
     {% endfor %}
     </tbody>
@@ -145,10 +158,189 @@
   </div>
 </div>
 {% endif %}
+{% if can_edit_any_store %}
+<div class="acc-modal-mask modal-root" id="store-contact-modal" role="dialog" aria-modal="true" aria-labelledby="store-contact-modal-title">
+  <div class="acc-modal-dialog">
+    <div class="acc-modal-head">
+      <h3 id="store-contact-modal-title">维护门店售后负责人</h3>
+      <button type="button" class="ds-close" id="store-modal-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form id="store-contact-form" class="acc-modal-form">
+      <div class="acc-modal-body">
+        <input type="hidden" id="store-edit-code" value="">
+        <input type="hidden" id="store-edit-oid" value="">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="store-staff-search">从员工目录选择</label>
+          <input type="text" id="store-staff-search" placeholder="输入姓名、区域或门店筛选">
+          <div class="nat-staff-list" id="store-staff-list" style="margin-top:8px;"></div>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="store-edit-name">售后负责人姓名</label>
+          <input type="text" id="store-edit-name" placeholder="请输入姓名" required>
+        </div>
+        <details class="nat-ext-box" id="store-ext-details">
+          <summary>+ 维护外部人员手机号（选填）</summary>
+          <div class="form-group" style="margin-top:10px; margin-bottom:0;">
+            <label for="store-edit-phone">手机号</label>
+            <input type="text" id="store-edit-phone" placeholder="11 位手机号（仅用于匹配飞书账号）">
+          </div>
+        </details>
+        <div class="nat-err" id="store-edit-err" role="alert"></div>
+      </div>
+      <div class="acc-modal-foot">
+        <button type="button" class="btn btn-outline" id="store-modal-cancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="store-modal-save">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 {% block scripts %}
-{% if can_edit %}
+{% if can_edit or can_edit_any_store %}
 <script type="application/json" id="nat-staff-boot">{{ staff_options | tojson }}</script>
+{% endif %}
+{% if can_edit_any_store %}
+<script>
+(function(){
+  var staffBoot = document.getElementById('nat-staff-boot');
+  var staffList = [];
+  try { staffList = JSON.parse(staffBoot ? staffBoot.textContent : '[]') || []; } catch (_e) { staffList = []; }
+
+  var modal = document.getElementById('store-contact-modal');
+  var form = document.getElementById('store-contact-form');
+  var tbody = document.getElementById('store-contacts-tbody');
+  var titleEl = document.getElementById('store-contact-modal-title');
+  var codeEl = document.getElementById('store-edit-code');
+  var oidEl = document.getElementById('store-edit-oid');
+  var nameEl = document.getElementById('store-edit-name');
+  var phoneEl = document.getElementById('store-edit-phone');
+  var searchEl = document.getElementById('store-staff-search');
+  var listBox = document.getElementById('store-staff-list');
+  var extDetails = document.getElementById('store-ext-details');
+  var errEl = document.getElementById('store-edit-err');
+  if (!modal || !form || !tbody) return;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch];
+    });
+  }
+  function syncScrollLock() {
+    if (window.MheroModalLock && typeof window.MheroModalLock.sync === 'function') {
+      window.MheroModalLock.sync();
+      return;
+    }
+    var anyOpen = !!document.querySelector('.acc-modal-mask.is-open');
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
+    document.documentElement.style.overflow = anyOpen ? 'hidden' : '';
+  }
+  function showErr(msg) {
+    if (!errEl) return;
+    errEl.textContent = msg || '';
+    errEl.style.display = msg ? '' : 'none';
+  }
+  function renderStaff(query) {
+    if (!listBox) return;
+    var q = String(query || '').trim().toLowerCase();
+    var filtered = staffList.filter(function(item){
+      if (!q) return true;
+      return (item.name + ' ' + item.role_label + ' ' + item.region + ' ' + item.store_name).toLowerCase().indexOf(q) !== -1;
+    }).slice(0, 60);
+    if (!filtered.length) {
+      listBox.innerHTML = '<div style="padding:10px 12px;font-size:13px;color:var(--gray);">未找到匹配人员</div>';
+      return;
+    }
+    var curOid = oidEl ? oidEl.value : '';
+    listBox.innerHTML = filtered.map(function(it){
+      var sub = [it.role_label, it.region, it.store_name].filter(Boolean).join(' · ');
+      var sel = curOid && curOid === it.open_id ? ' is-selected' : '';
+      return '<button type="button" class="nat-staff-item' + sel + '" data-spick-oid="' + esc(it.open_id) + '" data-spick-name="' + esc(it.name) + '">' +
+        '<span>' + esc(it.name) + '</span>' +
+        '<span class="nat-staff-sub">' + esc(sub) + '</span>' +
+        '</button>';
+    }).join('');
+  }
+  function openStoreModal(code, storeName, mgrName, mgrOid) {
+    titleEl.textContent = '维护门店售后负责人：' + (storeName || code);
+    codeEl.value = code || '';
+    oidEl.value = mgrOid || '';
+    nameEl.value = mgrName || '';
+    phoneEl.value = '';
+    searchEl.value = '';
+    if (extDetails) extDetails.open = false;
+    showErr('');
+    renderStaff('');
+    modal.classList.add('is-open');
+    syncScrollLock();
+  }
+  function closeStoreModal() {
+    modal.classList.remove('is-open');
+    syncScrollLock();
+  }
+
+  document.getElementById('store-modal-close').addEventListener('click', closeStoreModal);
+  document.getElementById('store-modal-cancel').addEventListener('click', closeStoreModal);
+  modal.addEventListener('click', function(e){ if (e.target === modal) closeStoreModal(); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeStoreModal(); });
+  if (searchEl) searchEl.addEventListener('input', function(){ renderStaff(searchEl.value); });
+  if (listBox) listBox.addEventListener('click', function(e){
+    var btn = e.target.closest('[data-spick-oid]');
+    if (!btn) return;
+    oidEl.value = btn.getAttribute('data-spick-oid') || '';
+    nameEl.value = btn.getAttribute('data-spick-name') || '';
+    renderStaff(searchEl ? searchEl.value : '');
+    showErr('');
+  });
+  tbody.addEventListener('click', function(e){
+    var btn = e.target.closest('[data-store-edit]');
+    if (!btn) return;
+    openStoreModal(
+      btn.getAttribute('data-store-edit'),
+      btn.getAttribute('data-store-name'),
+      btn.getAttribute('data-store-mgr-name'),
+      btn.getAttribute('data-store-mgr-oid')
+    );
+  });
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    showErr('');
+    var payload = {
+      code: codeEl.value.trim(),
+      manager_name: nameEl.value.trim(),
+      open_id: oidEl.value.trim(),
+      phone: phoneEl.value.trim()
+    };
+    if (!payload.manager_name) { showErr('请输入售后负责人姓名'); return; }
+    try {
+      var resp = await fetch('/api/contacts/store', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.message || data.error || '保存失败');
+      var row = tbody.querySelector('tr[data-store-row="' + CSS.escape(payload.code) + '"]');
+      if (row) {
+        var cell = row.querySelector('[data-store-mgr]');
+        if (cell) cell.textContent = (data.item && data.item.manager) || payload.manager_name;
+        var editBtn = row.querySelector('[data-store-edit]');
+        if (editBtn) {
+          editBtn.setAttribute('data-store-mgr-name', (data.item && data.item.manager) || payload.manager_name);
+          editBtn.setAttribute('data-store-mgr-oid', (data.item && data.item.open_id) || payload.open_id);
+        }
+      }
+      closeStoreModal();
+      if (window.AntdFeedback) AntdFeedback.message.success('已保存门店联系人');
+    } catch (err) {
+      showErr(err.message || '保存失败');
+    }
+  });
+})();
+</script>
+{% endif %}
+{% if can_edit %}
 <script>
 (function(){
   var staffBoot = document.getElementById('nat-staff-boot');

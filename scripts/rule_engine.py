@@ -629,6 +629,58 @@ def _load_stores_from_live_contacts() -> tuple[dict, dict] | None:
         return None
 
 
+def _load_store_contact_overrides() -> dict:
+    stores_json_path = CONFIG_DIR / "stores.json"
+    if not stores_json_path.exists():
+        return {}
+    try:
+        with open(stores_json_path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    ov = raw.get("store_contact_overrides") if isinstance(raw, dict) else None
+    return ov if isinstance(ov, dict) else {}
+
+
+def _apply_store_contact_overrides(stores: dict) -> dict:
+    overrides = _load_store_contact_overrides()
+    if not overrides or not isinstance(stores, dict):
+        return stores
+    by_upper = {str(k).strip().upper(): k for k in stores.keys()}
+    for raw_code, ov in overrides.items():
+        if not isinstance(ov, dict):
+            continue
+        code_u = str(raw_code or "").strip().upper()
+        target_key = by_upper.get(code_u)
+        if target_key is None:
+            continue
+        entry = dict(stores[target_key])
+        mgr_list = ov.get("service_managers")
+        if isinstance(mgr_list, list):
+            clean_mgrs = [
+                _person(
+                    str(m.get("name") or "").strip(),
+                    str(m.get("phone") or "").strip(),
+                    str(m.get("open_id") or "").strip(),
+                )
+                for m in mgr_list
+                if isinstance(m, dict) and (m.get("name") or m.get("phone") or m.get("open_id"))
+            ]
+            entry["service_managers"] = clean_mgrs
+            entry["service_manager"] = clean_mgrs[0] if clean_mgrs else _person("", "")
+        elif isinstance(ov.get("service_manager"), dict):
+            m = ov["service_manager"]
+            p = _person(
+                str(m.get("name") or "").strip(),
+                str(m.get("phone") or "").strip(),
+                str(m.get("open_id") or "").strip(),
+            )
+            entry["service_manager"] = p
+            entry["service_managers"] = [p] if (p["name"] or p["phone"] or p["open_id"]) else []
+        stores[target_key] = entry
+    return stores
+
+
 def load_stores_config() -> dict:
     """优先实时热读猛士联络人共享快照（MHERO_CONTACTS_EXPORT_PATH），否则回退本地 list.xlsx。
 
@@ -639,6 +691,7 @@ def load_stores_config() -> dict:
     live = _load_stores_from_live_contacts()
     if live is not None:
         stores, regions = live
+        stores = _apply_store_contact_overrides(dict(stores))
         overlay = _load_store_groups_overlay()
         store_segments = overlay.get("store_segments") or {}
         for code, info in stores.items():
@@ -734,6 +787,7 @@ def load_stores_config() -> dict:
         if region_key and _person_reachable(supervisor):
             regions[region_key] = {"name": region_name, "supervisor": supervisor}
 
+    stores = _apply_store_contact_overrides(stores)
     overlay = _load_store_groups_overlay()
     store_segments = overlay.get("store_segments") or {}
     for code, info in stores.items():

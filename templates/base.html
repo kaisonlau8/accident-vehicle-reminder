@@ -16,178 +16,6 @@
       --yellow: var(--color-chart-8);
       --turquoise: var(--color-state-success-text);
     }
-    .nav { background: var(--color-background-primary-default); border-bottom: 1px solid var(--color-separator-border); padding: 5px 24px; min-height: 46px; display: flex; align-items: center; gap: 16px; }
-    .nav h1 { font: var(--type-headline); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }
-    .nav .brand-logo { height: 28px; width: auto; display: block; flex: none; }
-    .nav a { display: inline-flex; align-items: center; height: 36px; line-height: 1; color: var(--color-text-secondary); text-decoration: none; font: var(--type-body-medium); padding: 0 12px; border-radius: var(--radius-2lg); white-space: nowrap; flex: none; }
-    @media (hover: hover) {
-      .nav a:hover { background: var(--color-dropdown-item-hover-background); color: var(--color-text-primary); }
-    }
-    .nav-links a.cur { color: var(--color-button-ghost-foreground); background: var(--color-pill-tab-blue-selected-background); font-weight: 600; }
-    .nav-links { display: flex; align-items: center; gap: 4px; }
-    @media (min-width: 861px) {
-      .nav { position: sticky; top: 0; z-index: var(--ant-z-topbar); }
-      .nav-links { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-      .nav-links::-webkit-scrollbar { display: none; }
-    }
-    @media (min-width: 861px) and (max-width: 1240px) {
-      .nav { padding: 5px 16px; gap: 12px; }
-      .nav-links { gap: 2px; }
-      .nav-links a { padding: 0 8px; font-size: 13.5px; }
-    }
-    @media (min-width: 861px) and (max-width: 1080px) {
-      .nav { gap: 8px; }
-      .nav h1 { font-size: 15px; gap: 6px; }
-      .nav .brand-logo { height: 24px; }
-      .nav-links a { padding: 0 6px; font-size: 13px; }
-    }
-    .nav-toggle,
-    .nav-overlay,
-    .nav-drawer-head { display: none; }
-    .nav-toggle {
-      height: 40px;
-      padding: 0 10px;
-      border: 1px solid var(--color-border-button-default);
-      border-radius: var(--radius-2lg);
-      background: var(--color-background-primary-default);
-      color: var(--color-text-primary);
-      cursor: pointer;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      flex: none;
-      font-size: 14px;
-      line-height: 1;
-      font-family: inherit;
-    }
-    .nav-toggle-bars {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      width: 18px;
-      height: 14px;
-    }
-    .nav-toggle-bar {
-      display: block;
-      height: 2px;
-      width: 100%;
-      border-radius: 1px;
-      background: currentColor;
-      transform-origin: center;
-      transition: transform 0.3s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.2s linear;
-    }
-    .nav-toggle.is-open .nav-toggle-bar:nth-child(1) { transform: translateY(6px) rotate(45deg); }
-    .nav-toggle.is-open .nav-toggle-bar:nth-child(2) { opacity: 0; }
-    .nav-toggle.is-open .nav-toggle-bar:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
-    .nav-overlay {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      top: var(--ds-header-h);
-      z-index: 1000;
-      background: var(--color-overlay);
-      opacity: 0;
-      visibility: hidden;
-      transition: opacity 0.3s cubic-bezier(0.23, 1, 0.32, 1), visibility 0.3s linear;
-    }
-    .nav-overlay.is-open { opacity: 1; visibility: visible; }
-    .nav-drawer-head {
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin: 0 0 8px;
-      padding: 16px 16px 12px;
-      border-bottom: 1px solid var(--color-separator-border);
-      background: var(--color-background-primary-default);
-    }
-    .nav-drawer-title { color: var(--color-text-primary); font: var(--type-headline); }
-    .nav-drawer-close {
-      border: 0;
-      border-radius: var(--radius-lg);
-      background: transparent;
-      color: var(--color-foreground-icon-secondary);
-      font-size: 14px;
-      font-family: inherit;
-      line-height: 1.4;
-      padding: 4px 10px;
-      cursor: pointer;
-    }
-    body.nav-open { overflow: hidden; }
-    /* 唯一断点 860px（与设计系统 antd-lite 4.5/4.6 一致）；抽屉宽 min(300px, 82vw)，
-       300ms cubic-bezier(.23,1,.32,1)，遮罩 rgba(0,0,0,.45)，
-       visibility 在退场播完后才隐藏（0s linear 延迟 .3s）。 */
-    @media (max-width: 860px) {
-      .nav {
-        position: fixed;
-        top: 0; left: 0; right: 0;
-        z-index: var(--ant-z-topbar);
-        height: var(--ds-header-h);
-        min-height: var(--ds-header-h);
-        padding: 0 16px;
-        padding-top: env(safe-area-inset-top, 0px);
-        flex-wrap: nowrap;
-        gap: 8px;
-        background: var(--color-background-primary-default);
-      }
-      /* 抽屉打开时顶栏抬到遮罩之上（与设计系统 4.6 同一层级策略）。 */
-      body.nav-open .nav { z-index: calc(var(--ant-z-nav-drawer) + 1); }
-      .nav h1 { flex: 1 1 auto; min-width: 0; font-size: 16px; gap: 6px; }
-      .nav .brand-logo { height: 22px; }
-      .nav-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      /* 保留事故车抽屉的交互，按钮外观与共享顶栏一致。 */
-      .nav-toggle {
-        order: 999;
-        margin-left: auto;
-        width: 40px;
-        height: 40px !important;
-        min-height: 40px !important;
-        padding: 0;
-      }
-      .nav-toggle-text { display: none; }
-      .nav-toggle,
-      .nav-overlay,
-      .nav-drawer-head { display: flex; }
-      .nav-links {
-        position: fixed;
-        z-index: 1001;
-        top: var(--ds-header-h);
-        right: 0;
-        bottom: 0;
-        width: min(300px, 82vw);
-        margin: 0;
-        padding: 0 0 calc(16px + env(safe-area-inset-bottom));
-        flex-direction: column;
-        align-items: stretch;
-        gap: 4px;
-        background: var(--color-background-primary-default);
-        box-shadow: var(--shadow-lg);
-        transform: translateX(100%);
-        visibility: hidden;
-        pointer-events: none;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        transition: transform 0.3s cubic-bezier(0.23, 1, 0.32, 1), visibility 0s linear 0.3s;
-      }
-      .nav-links.is-open {
-        transform: translateX(0);
-        visibility: visible;
-        pointer-events: auto;
-        transition: transform 0.3s cubic-bezier(0.23, 1, 0.32, 1), visibility 0s linear 0s;
-      }
-      .nav-links.is-instant,
-      .nav-overlay.is-instant { transition: none; }
-      .nav-links a {
-        margin: 0 8px;
-        padding: 12px 16px;
-      }
-    }
-    @media (max-width: 860px) and (prefers-reduced-motion: reduce) {
-      .nav-links,
-      .nav-overlay,
-      .nav-toggle-bar { transition: none; }
-    }
-    .container { max-width: 960px; margin: 24px auto; padding: 0 16px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
     .stat { padding: 16px; }
     .stat .num { font: var(--type-title-1); font-variant-numeric: tabular-nums; }
@@ -196,11 +24,11 @@
     .acc-modal-mask {
       position: fixed; inset: 0; z-index: 1200;
       background: var(--color-overlay, rgba(15, 23, 42, .45));
-      display: none; align-items: center; justify-content: center; padding: 16px;
+      display: none; align-items: center; justify-content: center; padding: 24px;
     }
     .acc-modal-mask.is-open { display: flex; }
     .acc-modal-dialog {
-      width: min(560px, 100%); max-height: 90vh;
+      width: min(560px, 100%); max-height: calc(100vh - 48px);
       background: var(--color-background-primary-default, #fff);
       border: 1px solid var(--color-separator-border, #ebebeb);
       border-radius: 18px;
@@ -257,7 +85,7 @@
     .alert-yellow { background: var(--color-notification-warning-background); border-color: var(--color-status-yellow-background); }
     .alert-orange { background: var(--color-notification-warning-background); border-color: var(--color-status-yellow-background); }
     .alert-red { background: var(--color-notification-error-background); border-color: var(--color-status-rose-background); }
-    footer { text-align: center; padding: 16px; color: var(--gray); font-size: 13px; }
+    footer { text-align: center; padding: 16px var(--ds-page-pad, 24px) 24px; color: var(--gray); font-size: 13px; }
     .running { animation: pulse 1.5s ease-in-out infinite; }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .5; } }
     .antd-btn-host { display: inline-flex; align-items: center; vertical-align: middle; }
@@ -269,6 +97,8 @@
     .entity-link:hover { text-decoration: underline; }
     .entity-link-vin { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
     .data-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .ds-nav > a.nav-danger { color: var(--red); }
+    .ds-nav > a.nav-danger.cur { color: var(--red); background: var(--color-notification-error-background); }
     @media (max-width: 768px) {
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
       .stat { min-width: 0; padding: 12px 8px; }
@@ -281,49 +111,27 @@
 </head>
 <body>
   {{ ds_sprite()|safe }}
-  <nav class="nav" aria-label="主导航">
-    <h1><img class="brand-logo" src="/static/brand/logo-blue.png" srcset="/static/brand/logo-blue@2x.png 2x" alt="猛士" height="28"><span class="nav-title-text">事故车提醒系统</span></h1>
-    <div class="nav-links" id="nav-drawer" aria-label="导航菜单">
-      <div class="nav-drawer-head">
-        <span class="nav-drawer-title">导航菜单</span>
-        <button type="button" class="nav-drawer-close ds-close" id="nav-drawer-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
-      </div>
-      <a href="/" class="{{ 'cur' if request.path == '/' }}" {% if request.path == '/' %}aria-current="page"{% endif %}>仪表盘</a>
-      <a href="/notifications" class="{{ 'cur' if request.path.startswith('/notifications') or request.path.startswith('/rules') }}" {% if request.path.startswith('/notifications') or request.path.startswith('/rules') %}aria-current="page"{% endif %}>通知管理</a>
-      <a href="/data" class="{{ 'cur' if request.path.startswith('/data') }}" {% if request.path.startswith('/data') %}aria-current="page"{% endif %}>数据查看</a>
-      <a href="/reports" class="{{ 'cur' if request.path.startswith('/reports') }}" {% if request.path.startswith('/reports') %}aria-current="page"{% endif %}>报表下载</a>
-      <a href="/contacts" class="{{ 'cur' if request.path.startswith('/contacts') }}" {% if request.path.startswith('/contacts') %}aria-current="page"{% endif %}>门店联系人</a>
-      <a href="/clear-cache" class="{{ 'cur' if request.path.startswith('/clear-cache') }}" {% if request.path.startswith('/clear-cache') %}aria-current="page"{% endif %} style="color:var(--red);">清理缓存</a>
-    </div>
-    <button type="button" class="nav-toggle" id="nav-toggle" aria-label="打开菜单" aria-expanded="false" aria-controls="nav-drawer">
-      <span class="nav-toggle-bars" aria-hidden="true">
-        <span class="nav-toggle-bar"></span>
-        <span class="nav-toggle-bar"></span>
-        <span class="nav-toggle-bar"></span>
-      </span>
-      <span class="nav-toggle-text">菜单</span>
-    </button>
-  </nav>
-  <div class="nav-overlay" id="nav-overlay" aria-hidden="true"></div>
-  <noscript>
-    <style>
-      @media (max-width: 860px) {
-        .nav { flex-wrap: wrap !important; }
-        .nav-toggle, .nav-overlay, .nav-drawer-head { display: none !important; }
-        .nav-links {
-          position: static !important;
-          transform: none !important;
-          visibility: visible !important;
-          pointer-events: auto !important;
-          width: 100% !important;
-          flex-direction: row !important;
-          flex-wrap: wrap !important;
-          box-shadow: none !important;
-          overflow: visible !important;
-        }
-      }
-    </style>
-  </noscript>
+  <header class="ant-header"><div class="in">
+    <a class="brand" href="/"><img class="brand-logo" src="/static/brand/logo-blue.png" srcset="/static/brand/logo-blue@2x.png 2x" alt="猛士" height="28">事故车提醒系统</a>
+    <nav class="ds-nav" aria-label="主导航">
+      <a href="/" class="{{ 'cur' if request.path == '/' }}" {% if request.path == '/' %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-dashboard"/></svg>仪表盘</a>
+      {% if nav_perms.show_notifications %}
+      <a href="/notifications" class="{{ 'cur' if request.path.startswith('/notifications') or request.path.startswith('/rules') }}" {% if request.path.startswith('/notifications') or request.path.startswith('/rules') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-bell"/></svg>通知管理</a>
+      {% endif %}
+      {% if nav_perms.show_data %}
+      <a href="/data" class="{{ 'cur' if request.path.startswith('/data') }}" {% if request.path.startswith('/data') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>数据查看</a>
+      {% endif %}
+      {% if nav_perms.show_reports %}
+      <a href="/reports" class="{{ 'cur' if request.path.startswith('/reports') }}" {% if request.path.startswith('/reports') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-download"/></svg>{{ '本店报表' if nav_perms.is_store else '报表下载' }}</a>
+      {% endif %}
+      {% if nav_perms.show_contacts %}
+      <a href="/contacts" class="{{ 'cur' if request.path.startswith('/contacts') }}" {% if request.path.startswith('/contacts') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-team"/></svg>门店联系人</a>
+      {% endif %}
+      {% if nav_perms.show_clear_cache %}
+      <a href="/clear-cache" class="nav-danger{{ ' cur' if request.path.startswith('/clear-cache') else '' }}" {% if request.path.startswith('/clear-cache') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-delete"/></svg>清理缓存</a>
+      {% endif %}
+    </nav>
+  </div></header>
   <div class="container"{% if request.path != '/' %} data-ds-back="/" data-ds-back-label="首页"{% endif %}>
     {% block content %}{% endblock %}
   </div>
@@ -333,84 +141,6 @@
   <script src="/static/vendor/dayjs.min.js"></script>
   <script src="/static/vendor/antd.min.js"></script>
   <script src="/static/antd-feedback.js"></script>
-  <script>
-    (function () {
-      var nav = document.querySelector(".nav");
-      var toggle = document.getElementById("nav-toggle");
-      var drawer = document.getElementById("nav-drawer");
-      var overlay = document.getElementById("nav-overlay");
-      var closeBtn = document.getElementById("nav-drawer-close");
-      if (!nav || !toggle || !drawer || !overlay) return;
-
-      var mobileQuery = window.matchMedia("(max-width: 860px)");
-
-      function setOpen(open) {
-        if (!mobileQuery.matches) open = false;
-        drawer.classList.toggle("is-open", open);
-        overlay.classList.toggle("is-open", open);
-        toggle.classList.toggle("is-open", open);
-        document.body.classList.toggle("nav-open", open);
-        toggle.setAttribute("aria-expanded", open ? "true" : "false");
-        toggle.setAttribute("aria-label", open ? "关闭菜单" : "打开菜单");
-        if (mobileQuery.matches && !open) drawer.setAttribute("inert", "");
-        else drawer.removeAttribute("inert");
-        drawer.setAttribute("aria-hidden", mobileQuery.matches && !open ? "true" : "false");
-        if (open && closeBtn) closeBtn.focus();
-      }
-
-      toggle.addEventListener("click", function () {
-        setOpen(!drawer.classList.contains("is-open"));
-      });
-      overlay.addEventListener("click", function () {
-        setOpen(false);
-        toggle.focus();
-      });
-      if (closeBtn) {
-        closeBtn.addEventListener("click", function () {
-          setOpen(false);
-          toggle.focus();
-        });
-      }
-      drawer.querySelectorAll("a").forEach(function (link) {
-        link.addEventListener("click", function () {
-          setOpen(false);
-        });
-      });
-      document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape" && drawer.classList.contains("is-open")) {
-          setOpen(false);
-          toggle.focus();
-        }
-      });
-
-      function suppressMotion() {
-        drawer.classList.add("is-instant");
-        overlay.classList.add("is-instant");
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            drawer.classList.remove("is-instant");
-            overlay.classList.remove("is-instant");
-          });
-        });
-      }
-
-      function onViewportChange() {
-        suppressMotion();
-        if (!mobileQuery.matches) setOpen(false);
-        else if (!drawer.classList.contains("is-open")) {
-          drawer.setAttribute("inert", "");
-          drawer.setAttribute("aria-hidden", "true");
-        }
-      }
-
-      if (mobileQuery.addEventListener) mobileQuery.addEventListener("change", onViewportChange);
-      else if (mobileQuery.addListener) mobileQuery.addListener(onViewportChange);
-      if (mobileQuery.matches) {
-        drawer.setAttribute("inert", "");
-        drawer.setAttribute("aria-hidden", "true");
-      }
-    })();
-  </script>
   {% block scripts %}{% endblock %}
   <script>{{ ds_cards()|safe }}</script>
 </body>
