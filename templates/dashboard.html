@@ -82,13 +82,28 @@
 <div class="card">
   <h2>最近发送记录</h2>
   <div class="table-scroll" role="region" aria-label="最近发送记录（可横向滚动）" tabindex="0"><table>
-    <thead><tr><th>时间</th><th>规则</th><th>VIN/门店</th><th>接收人</th><th>状态</th></tr></thead>
+    <thead><tr><th>时间</th><th>规则</th><th>VIN/门店</th><th>车主</th><th>接收人</th><th>状态</th></tr></thead>
     <tbody>
     {% for log in recent_logs %}
     <tr>
       <td>{{ log.ts }}</td>
       <td>规则 {{ log.rule }}</td>
-      <td>{{ log.get('vin', log.get('store_code', log.get('region', ''))) }}</td>
+      <td>
+        {% if log.vin_display and log.vehicle_url %}
+          <a class="entity-link entity-link-vin" href="{{ log.vehicle_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ log.vin_display }}</a>
+        {% else %}
+          {{ log.get('store_code', log.get('region', '')) or '—' }}
+        {% endif %}
+      </td>
+      <td>
+        {% if log.owner_url and (log.owner_name or log.owner_id) %}
+          <a class="entity-link" href="{{ log.owner_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ log.owner_name or log.owner_id }}</a>
+        {% elif log.owner_name %}
+          {{ log.owner_name }}
+        {% else %}
+          —
+        {% endif %}
+      </td>
       <td>{{ log.recipient_name }}</td>
       <td><span class="badge {% if log.status == 'sent' %}badge-green{% else %}badge-red{% endif %}">{{ '已发送' if log.status == 'sent' else ('失败' if log.status == 'failed' else log.status) }}</span></td>
     </tr>

@@ -14,6 +14,7 @@ from datetime import datetime
 from html import escape
 import inspect
 from pathlib import Path
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -466,6 +467,115 @@ def _format_rule_recipients(rule: dict, stores_config: dict) -> str:
     return "，".join(display) if display else "—"
 
 
+def _entity_host_header() -> str:
+    try:
+        return str(request.headers.get("X-Forwarded-Host") or request.host or "").strip()
+    except RuntimeError:
+        return ""
+
+
+def _fallback_segments_base(host_header: str = "") -> str:
+    host = str(host_header or "").split(",")[0].strip().split("/")[0].split(":")[0].lower()
+    groups_disabled = (os.getenv("MHERO_GROUPS_DISABLE") or "").strip().lower() in ("1", "true", "yes", "on")
+    groups_url = (os.getenv("MHERO_GROUPS_URL") or "").strip().rstrip("/")
+    if host in ("127.0.0.1", "localhost", "testserver") and groups_url and not groups_disabled:
+        return groups_url
+    base = (os.getenv("MHERO_PUBLIC_BASE_URL") or "https://sso-after-sales.m-hero.com").strip().rstrip("/")
+    return f"{base or 'https://sso-after-sales.m-hero.com'}/segments"
+
+
+def _vehicle_profile_url(vin: str | None, *, host_header: str = "") -> str:
+    val = str(vin or "").strip().upper()
+    if not val:
+        return ""
+    try:
+        from mhero_auth.store_groups import vehicle_profile_url as _shared_vurl
+
+        return str(_shared_vurl(val, host_header=host_header) or "")
+    except Exception:  # noqa: BLE001
+        return f"{_fallback_segments_base(host_header)}/vehicles/{quote(val, safe='')}"
+
+
+def _owner_profile_url(owner_id: str | None, *, host_header: str = "") -> str:
+    val = str(owner_id or "").strip()
+    if not val:
+        return ""
+    try:
+        from mhero_auth.store_groups import owner_profile_url as _shared_ourl
+
+        return str(_shared_ourl(val, host_header=host_header) or "")
+    except Exception:  # noqa: BLE001
+        return f"{_fallback_segments_base(host_header)}/owners/{quote(val, safe='')}"
+
+
+def _lookup_vehicles_owners(
+    vins=(),
+    owner_ids=(),
+    *,
+    host_header: str = "",
+) -> dict[str, dict]:
+    try:
+        from mhero_auth.store_groups import lookup_vehicles_owners as _shared_lookup
+
+        res = _shared_lookup(vins=vins, owner_ids=owner_ids, host_header=host_header)
+        if isinstance(res, dict):
+            return {
+                "by_vin": res.get("by_vin") if isinstance(res.get("by_vin"), dict) else {},
+                "by_owner": res.get("by_owner") if isinstance(res.get("by_owner"), dict) else {},
+            }
+    except Exception:  # noqa: BLE001
+        pass
+    return {"by_vin": {}, "by_owner": {}}
+
+
+def _resolve_vin_owner_fields(
+    vin: str | None,
+    by_vin: dict,
+    *,
+    host_header: str = "",
+    fallback_owner_name: str = "",
+) -> dict[str, str]:
+    clean_vin = str(vin or "").strip().upper()
+    if not clean_vin:
+        return {
+            "vin_display": "",
+            "vehicle_url": "",
+            "owner_id": "",
+            "owner_name": str(fallback_owner_name or "").strip(),
+            "owner_url": "",
+        }
+    vinfo = by_vin.get(clean_vin) if isinstance(by_vin, dict) else None
+    vinfo = vinfo if isinstance(vinfo, dict) else {}
+    vehicle_url = str(vinfo.get("vehicle_url") or "").strip() or _vehicle_profile_url(
+        clean_vin, host_header=host_header
+    )
+    owner_id = str(
+        vinfo.get("primary_person_id")
+        or vinfo.get("owner_id")
+        or vinfo.get("user_id")
+        or ""
+    ).strip()
+    archive_name = str(
+        vinfo.get("primary_person_name")
+        or vinfo.get("owner_name")
+        or vinfo.get("user_name")
+        or ""
+    ).strip()
+    owner_url = ""
+    if owner_id:
+        owner_url = str(vinfo.get("owner_url") or "").strip() or _owner_profile_url(
+            owner_id, host_header=host_header
+        )
+    owner_name = archive_name or str(fallback_owner_name or "").strip()
+    return {
+        "vin_display": clean_vin,
+        "vehicle_url": vehicle_url,
+        "owner_id": owner_id,
+        "owner_name": owner_name,
+        "owner_url": owner_url,
+    }
+
+
 # ── 页面路由 ──────────────────────────────────────────────
 @app.route("/")
 def dashboard():
@@ -473,6 +583,14 @@ def dashboard():
     alert_history = _load_alert_history()
     raw_logs = _load_recent_logs(10)
     stores_config = load_stores_config() if raw_logs else None
+    host_hdr = _entity_host_header()
+    log_vins = [
+        str(log.get("vin") or "").strip().upper()
+        for log in raw_logs
+        if str(log.get("vin") or "").strip()
+    ]
+    entity_lookup = _lookup_vehicles_owners(vins=log_vins, host_header=host_hdr) if log_vins else {"by_vin": {}, "by_owner": {}}
+    by_vin = entity_lookup.get("by_vin") or {}
     recent_logs = []
     for log in raw_logs:
         item = dict(log)
@@ -484,6 +602,13 @@ def dashboard():
                 stores_config=stores_config,
             )
             or "外部接收人"
+        )
+        item.update(
+            _resolve_vin_owner_fields(
+                item.get("vin"),
+                by_vin,
+                host_header=host_hdr,
+            )
         )
         recent_logs.append(item)
     hub_info = get_hub_status()
@@ -752,6 +877,19 @@ def data_page():
     overdue = [r for r in active if r.get("days_in_shop", 0) >= min_threshold]
     overdue.sort(key=lambda r: r.get("days_in_shop", 0), reverse=True)
 
+    host_hdr = _entity_host_header()
+    overdue_vins = [
+        str(v.get("vin") or "").strip().upper()
+        for v in overdue
+        if str(v.get("vin") or "").strip()
+    ]
+    entity_lookup = (
+        _lookup_vehicles_owners(vins=overdue_vins, host_header=host_hdr)
+        if overdue_vins
+        else {"by_vin": {}, "by_owner": {}}
+    )
+    by_vin = entity_lookup.get("by_vin") or {}
+
     for v in overdue:
         days = v.get("days_in_shop", 0)
         for lv in reversed(alert_levels):
@@ -760,6 +898,17 @@ def data_page():
                 v["level_label"] = lv["label"]
                 v["level_color"] = lv.get("color", "yellow")
                 break
+        fallback_owner = str(
+            v.get("owner_name") or v.get("customer_name") or v.get("sender_name") or ""
+        ).strip()
+        v.update(
+            _resolve_vin_owner_fields(
+                v.get("vin"),
+                by_vin,
+                host_header=host_hdr,
+                fallback_owner_name=fallback_owner,
+            )
+        )
 
     snap_info = {
         "date": snapshot.get("snapshot_date", ""),

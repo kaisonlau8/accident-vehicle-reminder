@@ -28,6 +28,7 @@
         <th>门店名称</th>
         <th>区域</th>
         <th>VIN</th>
+        <th>车主</th>
         <th>车型</th>
         <th>进店时间</th>
         <th>天数</th>
@@ -47,7 +48,22 @@
       <td>{{ v.store_code }}</td>
       <td>{{ v.store_name | nobreak_tail }}</td>
       <td>{{ v.region }}</td>
-      <td>{{ v.vin }}</td>
+      <td>
+        {% if v.vin and v.vehicle_url %}
+          <a class="entity-link entity-link-vin" href="{{ v.vehicle_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ v.vin }}</a>
+        {% else %}
+          {{ v.vin or '—' }}
+        {% endif %}
+      </td>
+      <td>
+        {% if v.owner_url and (v.owner_name or v.owner_id) %}
+          <a class="entity-link" href="{{ v.owner_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ v.owner_name or v.owner_id }}</a>
+        {% elif v.owner_name %}
+          {{ v.owner_name }}
+        {% else %}
+          —
+        {% endif %}
+      </td>
       <td>{{ v.vehicle_model }}</td>
       <td>{{ v.entry_date }}</td>
       <td style="font-weight:600; color: {% if v.days_in_shop >= 14 %}var(--red){% elif v.days_in_shop >= 10 %}var(--orange){% else %}var(--color-text-secondary){% endif %};">
