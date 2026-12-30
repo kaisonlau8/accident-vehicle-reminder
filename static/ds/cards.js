@@ -10,7 +10,7 @@
  *   有表头复选框列与按钮/链接组不再整行，卡片统一「标签左、值右」同行；
  * - 模板已显式写 data-cards-full 的单元格保持整行（cards.js 不覆盖已有属性）；
  * - colspan 行（空表）、无 thead 的表格原样跳过；table[data-cards="off"] 可退出；
- * - MutationObserver 兜底：JS 后插入的行/表头（NSS、超时机器人等）会补标。
+ * - MutationObserver 兜底：JS 后插入的行/表头（NSS、企业微信管理等）会补标。
  * 桌面端只添加无害属性，不改任何布局与行为。 */
 (function () {
   'use strict';

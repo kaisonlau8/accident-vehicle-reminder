@@ -50,6 +50,7 @@ from report_generator import (  # noqa: E402
 )
 from rule_engine import (  # noqa: E402
     DEFAULT_OVERDUE_THRESHOLDS,
+    apply_store_groups_to_records,
     build_staff_directory,
     evaluate_rules,
     get_overdue_levels,
@@ -299,6 +300,8 @@ def _find_latest_snapshot() -> dict | None:
     with open(files[0], "r", encoding="utf-8") as f:
         data = json.load(f)
     data["_file"] = files[0].name
+    if isinstance(data.get("records"), list):
+        data["records"] = apply_store_groups_to_records(data["records"])
     return data
 
 
@@ -487,14 +490,17 @@ def dashboard():
 
     snap_info = {}
     if snapshot:
-        records = snapshot.get("records", [])
-        accident = [r for r in records if not r.get("is_qc_completed")]
+        records = [
+            r for r in apply_store_groups_to_records(snapshot.get("records", []))
+            if r.get("_store_group_status") != "non_store"
+        ]
+        accident = [r for r in records if not r.get("is_qc_completed") and r.get("current_stage") != "已作废"]
         snap_info = {
             "date": snapshot.get("snapshot_date", ""),
             "total_records": snapshot.get("total_records", len(records)),
             "accident_records": snapshot.get("accident_records", len(accident)),
-            "regions": len(snapshot.get("regions", set(r.get("region", "") for r in records))),
-            "stores": len(snapshot.get("stores", set(r.get("store_code", "") for r in records))),
+            "regions": len(set(r.get("region", "") for r in records if r.get("region"))),
+            "stores": len(set(r.get("store_code", "") for r in records if r.get("store_code"))),
         }
 
     history_info = {
@@ -736,8 +742,11 @@ def data_page():
     if not snapshot:
         return render_template("data.html", snap_info=None, overdue=[], alert_history={})
 
-    records = snapshot.get("records", [])
-    active = [r for r in records if not r.get("is_qc_completed")]
+    records = [
+        r for r in apply_store_groups_to_records(snapshot.get("records", []))
+        if r.get("_store_group_status") != "non_store"
+    ]
+    active = [r for r in records if not r.get("is_qc_completed") and r.get("current_stage") != "已作废"]
     alert_levels = get_overdue_levels()
     min_threshold = min((lv["threshold"] for lv in alert_levels), default=7)
     overdue = [r for r in active if r.get("days_in_shop", 0) >= min_threshold]

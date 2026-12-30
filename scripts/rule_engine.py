@@ -412,32 +412,114 @@ def _person_reachable(person: dict | None) -> bool:
 SEGMENTS_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "store_segments.json"
 
 
+def _get_store_groups_client():
+    try:
+        from mhero_auth import store_groups as _sg
+
+        return _sg
+    except ImportError:
+        return None
+
+
+def resolve_store_via_groups(store_code: str = "", store_name: str = "") -> dict | None:
+    """实时查询 mhero_auth.store_groups（门店关联）解析标准门店编码、标准门店名称与售后区域。"""
+    sg = _get_store_groups_client()
+    if sg is None or not sg.is_available():
+        return None
+    code = _cell(store_code)
+    name = _cell(store_name)
+    res = None
+    if code:
+        res = sg.resolve_store(code)
+    if (res is None or res.get("status") != "mapped") and name:
+        name_res = sg.resolve_store(name)
+        if name_res is not None and (name_res.get("status") == "mapped" or res is None):
+            res = name_res
+    return res
+
+
+def apply_store_groups_to_record(rec: dict, stores_config: dict | None = None) -> dict:
+    """按最新「门店关联」快照实时映射单条工单记录的门店编码、门店名称与售后区域（不修改原 dict）。"""
+    out = dict(rec)
+    resolved = resolve_store_via_groups(out.get("store_code", ""), out.get("store_name", ""))
+    if resolved is None:
+        return out
+    status = str(resolved.get("status") or "").strip()
+    if status == "mapped":
+        canon_code = _cell(resolved.get("code"))
+        canon_name = _cell(resolved.get("name"))
+        canon_region = _cell(resolved.get("region"))
+        if canon_code:
+            if _cell(out.get("store_code")) != canon_code:
+                out.setdefault("_raw_store_code", _cell(out.get("store_code")))
+            out["store_code"] = canon_code
+        if not canon_name and canon_code and isinstance(stores_config, dict):
+            canon_name = _cell((stores_config.get("stores") or {}).get(canon_code, {}).get("name"))
+        if canon_name:
+            if _cell(out.get("store_name")) != canon_name:
+                out.setdefault("_raw_store_name", _cell(out.get("store_name")))
+            out["store_name"] = canon_name
+        if canon_region:
+            if _cell(out.get("region")) != canon_region:
+                out.setdefault("_raw_region", _cell(out.get("region")))
+            out["region"] = canon_region
+        out["_store_group_status"] = "mapped"
+    elif status in ("non_store", "pending"):
+        out["_store_group_status"] = status
+    return out
+
+
+def apply_store_groups_to_records(records: list[dict], stores_config: dict | None = None) -> list[dict]:
+    """批量实时按「门店关联」快照规范化工单记录列表。"""
+    sg = _get_store_groups_client()
+    if sg is None or not sg.is_available():
+        return [dict(r) if isinstance(r, dict) else r for r in records]
+    return [
+        apply_store_groups_to_record(r, stores_config) if isinstance(r, dict) else r
+        for r in records
+    ]
+
+
+def _extract_overlay_from_snapshot(data: dict) -> dict | None:
+    if not isinstance(data, dict) or not isinstance(data.get("stores"), list):
+        return None
+    store_segments = {
+        str(s.get("code") or "").strip(): list(s.get("segments") or [])
+        for s in data["stores"]
+        if isinstance(s, dict) and s.get("code")
+    }
+    code_aliases = {}
+    for rec in (data.get("store_mappings") or {}).values():
+        if isinstance(rec, dict) and rec.get("status") == "mapped":
+            rc = str(rec.get("raw_code") or "").strip().upper()
+            tc = str(rec.get("target_code") or "").strip().upper()
+            if rc and tc and rc != tc and rc not in code_aliases:
+                code_aliases[rc] = tc
+    return {
+        "segments": data.get("segments") or [],
+        "store_segments": store_segments,
+        "store_code_aliases": code_aliases,
+    }
+
+
 def _load_store_groups_overlay() -> dict:
-    """读取 m-hero-groups 门店分群与旧店编码映射（优先 MHERO_GROUPS_EXPORT_PATH，其次本地缓存）。"""
+    """读取 m-hero-groups 门店分群与门店关联映射（优先 mhero_auth.store_groups 实时热读，其次本地缓存）。"""
+    sg = _get_store_groups_client()
+    if sg is not None and sg.is_available():
+        try:
+            overlay = _extract_overlay_from_snapshot(sg.load_snapshot())
+            if overlay is not None:
+                return overlay
+        except Exception:  # noqa: BLE001
+            pass
     export_file = os.getenv("MHERO_GROUPS_EXPORT_PATH", "").strip()
     if export_file:
         path = Path(export_file).expanduser()
         if path.is_file():
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and isinstance(data.get("stores"), list):
-                    store_segments = {
-                        str(s.get("code") or "").strip(): list(s.get("segments") or [])
-                        for s in data["stores"]
-                        if isinstance(s, dict) and s.get("code")
-                    }
-                    code_aliases = {}
-                    for rec in (data.get("store_mappings") or {}).values():
-                        if isinstance(rec, dict) and rec.get("status") == "mapped":
-                            rc = str(rec.get("raw_code") or "").strip().upper()
-                            tc = str(rec.get("target_code") or "").strip().upper()
-                            if rc and tc and rc != tc and rc not in code_aliases:
-                                code_aliases[rc] = tc
-                    return {
-                        "segments": data.get("segments") or [],
-                        "store_segments": store_segments,
-                        "store_code_aliases": code_aliases,
-                    }
+                overlay = _extract_overlay_from_snapshot(json.loads(path.read_text(encoding="utf-8")))
+                if overlay is not None:
+                    return overlay
             except (OSError, ValueError):
                 pass
     if SEGMENTS_CACHE_PATH.is_file():
@@ -949,10 +1031,14 @@ def _national_targets(store_config: dict) -> list[dict]:
 _missing_manager_logged: set[str] = set()
 
 
-def _store_manager_targets(store_config: dict, store_code: str) -> list[dict]:
-    """门店告警和门店报表发给全部可达的售后业务负责人（支持 m-hero-groups 旧店编码映射回退）。"""
+def _store_manager_targets(store_config: dict, store_code: str, store_name: str = "") -> list[dict]:
+    """门店告警和门店报表发给全部可达的售后业务负责人（实时接入 mhero_auth.store_groups 门店关联）。"""
     stores_map = store_config.get("stores", {})
     store_info = stores_map.get(store_code)
+    if not store_info:
+        resolved = resolve_store_via_groups(store_code, store_name)
+        if resolved and resolved.get("status") == "mapped" and resolved.get("code"):
+            store_info = stores_map.get(str(resolved["code"]).strip())
     if not store_info:
         alias_target = (store_config.get("store_code_aliases") or {}).get(str(store_code or "").strip().upper())
         if alias_target:
@@ -992,15 +1078,30 @@ def _find_region_info(region_name: str, store_config: dict) -> dict:
     return region_info if isinstance(region_info, dict) else {}
 
 
-def _store_supervisor_targets(store_config: dict, store_code: str, region_name: str = "") -> list[dict]:
-    """获取门店所属区域督导（优先取门店行上的督导，其次按区域名回退）。"""
-    store_info = store_config.get("stores", {}).get(store_code, {})
+def _store_supervisor_targets(
+    store_config: dict,
+    store_code: str,
+    region_name: str = "",
+    store_name: str = "",
+) -> list[dict]:
+    """获取门店所属区域督导（优先取门店行上的督导，实时解析门店关联映射，其次按区域名回退）。"""
+    stores_map = store_config.get("stores", {})
+    store_info = stores_map.get(store_code)
+    resolved_region = region_name
+    if not store_info:
+        resolved = resolve_store_via_groups(store_code, store_name)
+        if resolved and resolved.get("status") == "mapped":
+            if resolved.get("code"):
+                store_info = stores_map.get(str(resolved["code"]).strip())
+            if not resolved_region and resolved.get("region"):
+                resolved_region = str(resolved["region"])
+    store_info = store_info or {}
     candidates = []
     store_sup = _as_target(store_info.get("supervisor"), role="supervisor")
     if store_sup:
         candidates.append(store_sup)
     else:
-        region_info = _find_region_info(region_name or store_info.get("region", ""), store_config)
+        region_info = _find_region_info(resolved_region or store_info.get("region", ""), store_config)
         reg_sup = _as_target(region_info.get("supervisor"), role="supervisor")
         if reg_sup:
             candidates.append(reg_sup)
@@ -1061,17 +1162,36 @@ def _format_level_message(level: dict, rec: dict) -> str:
 
 
 def _filter_assessed_records(records: list[dict], stores_config: dict) -> tuple[list[dict], dict]:
-    """只保留飞书同步清单内门店的工单；清单为空时不过滤。"""
+    """先实时按「门店关联」规范化原始门店，再按参与考核门店清单过滤（清单为空时仅排除非门店）。"""
+    mapped_records = apply_store_groups_to_records(records, stores_config)
     configured_stores = stores_config.get("stores") or {}
     known_codes = {_cell(code) for code in configured_stores if _cell(code)}
     ignored = {"records": 0, "stores": []}
     if not known_codes:
         print("[rule] 警告: 门店清单为空或不可用，跳过参与考核范围过滤")
-        return records, ignored
+        kept_no_list: list[dict] = []
+        ignored_codes: set[str] = set()
+        for rec in mapped_records:
+            if rec.get("_store_group_status") == "non_store":
+                ignored["records"] += 1
+                sc = _cell(rec.get("store_code")) or _cell(rec.get("store_name"))
+                if sc and sc not in ignored_codes:
+                    ignored_codes.add(sc)
+                    ignored["stores"].append(sc)
+                continue
+            kept_no_list.append(rec)
+        return kept_no_list, ignored
 
     kept: list[dict] = []
-    ignored_codes: set[str] = set()
-    for rec in records:
+    ignored_codes = set()
+    for rec in mapped_records:
+        if rec.get("_store_group_status") == "non_store":
+            ignored["records"] += 1
+            sc = _cell(rec.get("store_code")) or _cell(rec.get("store_name"))
+            if sc and sc not in ignored_codes:
+                ignored_codes.add(sc)
+                ignored["stores"].append(sc)
+            continue
         store_code = _cell(rec.get("store_code"))
         if store_code in known_codes:
             kept.append(rec)
@@ -1135,9 +1255,10 @@ def evaluate_rules(
 
             vin = rec.get("vin", "")
             store_code = rec.get("store_code", "")
-            phones = _store_manager_targets(stores_config, store_code)
+            store_name = rec.get("store_name", "")
+            phones = _store_manager_targets(stores_config, store_code, store_name)
             directory_region = _directory_region(rec, stores_config)
-            supervisor_targets = _store_supervisor_targets(stores_config, store_code, directory_region)
+            supervisor_targets = _store_supervisor_targets(stores_config, store_code, directory_region, store_name)
 
             # 告警历史追踪（保留已有 task_guids / completed_task_guids 等字段）
             hist_entry = alert_history.get(vin)
