@@ -45,8 +45,20 @@
         <span class="badge badge-{{ badge_color }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg>{{ v.level_label }}</span>
         {% endif %}
       </td>
-      <td>{{ v.store_code }}</td>
-      <td>{{ v.store_name | nobreak_tail }}</td>
+      <td>
+        {% if v.store_href and v.store_code %}
+          <a class="entity-link entity-link-vin" href="{{ v.store_href }}" data-ds-link="off">{{ v.store_code }}</a>
+        {% else %}
+          {{ v.store_code or '—' }}
+        {% endif %}
+      </td>
+      <td>
+        {% if v.store_href and v.store_name %}
+          <a class="entity-link" href="{{ v.store_href }}" data-ds-link="off">{{ v.store_name | nobreak_tail }}</a>
+        {% else %}
+          {{ v.store_name | nobreak_tail }}
+        {% endif %}
+      </td>
       <td>{{ v.region }}</td>
       <td>
         {% if v.vin and v.vehicle_url %}

@@ -82,7 +82,7 @@
 <div class="card">
   <h2>最近发送记录</h2>
   <div class="table-scroll" role="region" aria-label="最近发送记录（可横向滚动）" tabindex="0"><table>
-    <thead><tr><th>时间</th><th>规则</th><th>VIN/门店</th><th>车主</th><th>接收人</th><th>状态</th></tr></thead>
+    <thead><tr><th>时间</th><th>规则</th><th>VIN</th><th>门店</th><th>车主</th><th>接收人</th><th>状态</th></tr></thead>
     <tbody>
     {% for log in recent_logs %}
     <tr>
@@ -92,7 +92,14 @@
         {% if log.vin_display and log.vehicle_url %}
           <a class="entity-link entity-link-vin" href="{{ log.vehicle_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ log.vin_display }}</a>
         {% else %}
-          {{ log.get('store_code', log.get('region', '')) or '—' }}
+          —
+        {% endif %}
+      </td>
+      <td>
+        {% if log.store_href and log.store_name_display %}
+          <a class="entity-link" href="{{ log.store_href }}" data-ds-link="off">{{ log.store_name_display | nobreak_tail }}</a>
+        {% else %}
+          {{ log.get('region', '') or '—' }}
         {% endif %}
       </td>
       <td>

@@ -529,6 +529,216 @@ def _lookup_vehicles_owners(
     return {"by_vin": {}, "by_owner": {}}
 
 
+_STORE_SYSTEM_ROUTES = (
+    ("groups", "门店总档案", "总档案", "/segments/stores/{code}", 9016),
+    ("contacts", "猛士联络人", "联络人", "/contacts/stores/{code}", 9015),
+    ("cleaner", "企业微信管理", "企业微信", "/timeout/stores/{code}", 5001),
+    ("report", "区域报表", "区域报表", "/report/stores/{code}", 9013),
+    ("nss", "NSS 问卷提醒", "NSS 回访", "/nss/stores/{code}", 9005),
+    ("accident", "事故车提醒", "事故车", "/accident/stores/{code}", 9000),
+    ("vip", "VIP 保养提醒", "VIP 保养", "/vip/stores/{code}", 9002),
+)
+
+
+def _fallback_store_profile_url(
+    store_code: str | None,
+    *,
+    system: str = "groups",
+    host_header: str = "",
+) -> str:
+    code = str(store_code or "").strip().upper()
+    if not code:
+        return ""
+    quoted = quote(code, safe="")
+    route = next((r for r in _STORE_SYSTEM_ROUTES if r[0] == system), _STORE_SYSTEM_ROUTES[0])
+    _, _, _, path_tpl, port = route
+    host = str(host_header or "").split(",")[0].strip().split("/")[0].split(":")[0].lower()
+    if host in ("127.0.0.1", "localhost", "testserver", "::1"):
+        env_key = f"MHERO_{system.upper()}_URL"
+        env_url = (os.getenv(env_key) or "").strip().rstrip("/")
+        if env_url and env_url.lower() not in ("0", "false", "off", "no", "none"):
+            if env_url.endswith("/api/v1/export"):
+                env_url = env_url[: -len("/api/v1/export")].rstrip("/")
+            return f"{env_url}/stores/{quoted}"
+        return f"http://127.0.0.1:{port}/stores/{quoted}"
+    base = (os.getenv("MHERO_PUBLIC_BASE_URL") or "https://sso-after-sales.m-hero.com").strip().rstrip("/")
+    return f"{base or 'https://sso-after-sales.m-hero.com'}{path_tpl.format(code=quoted)}"
+
+
+def _store_profile_url(
+    store_code: str | None,
+    *,
+    system: str = "groups",
+    host_header: str = "",
+) -> str:
+    code = str(store_code or "").strip().upper()
+    if not code:
+        return ""
+    try:
+        from mhero_auth.store_groups import store_profile_url as _shared_surl
+
+        val = str(_shared_surl(code, system=system, host_header=host_header) or "")
+        if val:
+            return val
+    except Exception:  # noqa: BLE001
+        pass
+    return _fallback_store_profile_url(code, system=system, host_header=host_header)
+
+
+def _build_store_cross_links(
+    store_code: str | None,
+    *,
+    current_system: str = "accident",
+    host_header: str = "",
+) -> list[dict]:
+    code = str(store_code or "").strip().upper()
+    if not code:
+        return []
+    try:
+        from mhero_auth.store_groups import build_store_cross_links as _shared_links
+
+        links = _shared_links(code, current_system=current_system, host_header=host_header)
+        if isinstance(links, list) and links:
+            return links
+    except Exception:  # noqa: BLE001
+        pass
+    return [
+        {
+            "id": sys_id,
+            "label": label,
+            "short_label": short_label,
+            "url": _fallback_store_profile_url(code, system=sys_id, host_header=host_header),
+            "active": sys_id == current_system,
+        }
+        for sys_id, label, short_label, _, _ in _STORE_SYSTEM_ROUTES
+    ]
+
+
+def _lookup_store_detail(store_code: str | None, *, host_header: str = "") -> dict:
+    code = str(store_code or "").strip().upper()
+    if not code:
+        return {}
+    try:
+        from mhero_auth.store_groups import lookup_store_detail as _shared_detail
+
+        detail = _shared_detail(code, host_header=host_header)
+        if isinstance(detail, dict) and detail.get("found"):
+            return detail
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from mhero_auth.store_groups import resolve_store as _shared_resolve
+
+        res = _shared_resolve(code)
+        if isinstance(res, dict) and res.get("status") == "mapped" and res.get("code"):
+            out = dict(res)
+            out["found"] = True
+            return out
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _build_local_store_indexes(stores_config: dict | None) -> tuple[dict[str, dict], dict[str, dict]]:
+    by_code: dict[str, dict] = {}
+    by_name: dict[str, dict] = {}
+    stores = (stores_config or {}).get("stores") if isinstance(stores_config, dict) else {}
+    if not isinstance(stores, dict):
+        return by_code, by_name
+    for raw_code, info in stores.items():
+        if not isinstance(info, dict):
+            continue
+        code = str(info.get("code") or raw_code or "").strip().upper()
+        if not code:
+            continue
+        rec = {**info, "code": code}
+        by_code[code] = rec
+        name = str(info.get("name") or "").strip()
+        if name:
+            by_name[name] = rec
+            by_name["".join(name.split())] = rec
+    return by_code, by_name
+
+
+def _resolve_store_ref(
+    store_code: str | None = "",
+    store_name: str | None = "",
+    *,
+    local_by_code: dict[str, dict] | None = None,
+    local_by_name: dict[str, dict] | None = None,
+) -> tuple[str, str]:
+    """解析任意门店编码/名称，返回 `(标准大写门店编码, 标准门店名称)`；非门店或未匹配编码时编码返回空串。"""
+    raw_code = str(store_code or "").strip()
+    raw_name = str(store_name or "").strip()
+    if not raw_code and not raw_name:
+        return "", ""
+
+    try:
+        from mhero_auth import store_groups as _sg
+
+        if _sg.is_available():
+            res = None
+            if raw_code:
+                res = _sg.resolve_store(raw_code)
+            if (res is None or res.get("status") != "mapped") and raw_name:
+                name_res = _sg.resolve_store(raw_name)
+                if name_res is not None and (name_res.get("status") == "mapped" or res is None):
+                    res = name_res
+            if isinstance(res, dict):
+                status = str(res.get("status") or "").strip()
+                if status == "non_store":
+                    return "", raw_name
+                if status == "mapped" and res.get("code"):
+                    return str(res["code"]).strip().upper(), str(res.get("name") or raw_name).strip()
+    except Exception:  # noqa: BLE001
+        pass
+
+    c_upper = raw_code.upper()
+    if local_by_code and c_upper and c_upper in local_by_code:
+        st = local_by_code[c_upper]
+        return c_upper, str(st.get("name") or raw_name).strip()
+    if local_by_name and raw_name:
+        st = local_by_name.get(raw_name) or local_by_name.get("".join(raw_name.split()))
+        if st and st.get("code"):
+            return str(st["code"]).strip().upper(), str(st.get("name") or raw_name).strip()
+    if c_upper:
+        return c_upper, raw_name
+    return "", raw_name
+
+
+def _local_store_href(store_code: str | None) -> str:
+    code = str(store_code or "").strip().upper()
+    if not code:
+        return ""
+    return f"/stores/{quote(code, safe='')}"
+
+
+def _extract_manager_names(local_store: dict | None, detail: dict | None = None) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    if isinstance(local_store, dict):
+        mgrs = list(local_store.get("service_managers") or [])
+        if isinstance(local_store.get("service_manager"), dict):
+            mgrs.append(local_store["service_manager"])
+        for m in mgrs:
+            if not isinstance(m, dict):
+                continue
+            nm = mask_sensitive_text(str(m.get("name") or "").strip())
+            if nm and nm not in seen:
+                seen.add(nm)
+                names.append(nm)
+    if not names and isinstance(detail, dict):
+        raw_list = detail.get("service_manager_names") or detail.get("service_managers") or []
+        if isinstance(raw_list, list):
+            for item in raw_list:
+                nm_raw = item.get("name") if isinstance(item, dict) else item
+                nm = mask_sensitive_text(str(nm_raw or "").strip())
+                if nm and nm not in seen:
+                    seen.add(nm)
+                    names.append(nm)
+    return names
+
+
 def _resolve_vin_owner_fields(
     vin: str | None,
     by_vin: dict,
@@ -584,6 +794,7 @@ def dashboard():
     alert_history = _load_alert_history()
     raw_logs = _load_recent_logs(10)
     stores_config = load_stores_config() if raw_logs else None
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
     host_hdr = _entity_host_header()
     log_vins = [
         str(log.get("vin") or "").strip().upper()
@@ -592,6 +803,19 @@ def dashboard():
     ]
     entity_lookup = _lookup_vehicles_owners(vins=log_vins, host_header=host_hdr) if log_vins else {"by_vin": {}, "by_owner": {}}
     by_vin = entity_lookup.get("by_vin") or {}
+
+    snap_store_by_vin: dict[str, tuple[str, str]] = {}
+    if snapshot:
+        for rec in snapshot.get("records", []):
+            if rec.get("_store_group_status") == "non_store":
+                continue
+            rvin = str(rec.get("vin") or "").strip().upper()
+            if rvin:
+                snap_store_by_vin[rvin] = (
+                    str(rec.get("store_code") or "").strip(),
+                    str(rec.get("store_name") or "").strip(),
+                )
+
     recent_logs = []
     for log in raw_logs:
         item = dict(log)
@@ -617,6 +841,21 @@ def dashboard():
         )
         entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
         item.update(entity_fields)
+
+        vin_u = entity_fields.get("vin_display") or ""
+        vinfo = by_vin.get(vin_u) if vin_u and isinstance(by_vin.get(vin_u), dict) else {}
+        snap_sc, snap_sn = snap_store_by_vin.get(vin_u, ("", ""))
+        raw_sc = str(item.get("store_code") or snap_sc or vinfo.get("store_code") or "").strip()
+        raw_sn = str(item.get("store_name") or snap_sn or vinfo.get("store_name") or "").strip()
+        canon_code, canon_name = _resolve_store_ref(
+            raw_sc,
+            raw_sn,
+            local_by_code=local_by_code,
+            local_by_name=local_by_name,
+        )
+        item["store_code_canon"] = canon_code
+        item["store_name_display"] = mask_sensitive_text(canon_name or raw_sn or canon_code)
+        item["store_href"] = _local_store_href(canon_code)
         recent_logs.append(item)
     hub_info = get_hub_status()
 
@@ -897,6 +1136,9 @@ def data_page():
     )
     by_vin = entity_lookup.get("by_vin") or {}
 
+    stores_config = load_stores_config()
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
+
     for v in overdue:
         days = v.get("days_in_shop", 0)
         for lv in reversed(alert_levels):
@@ -916,6 +1158,16 @@ def data_page():
         )
         entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
         v.update(entity_fields)
+        canon_code, canon_name = _resolve_store_ref(
+            v.get("store_code"),
+            v.get("store_name"),
+            local_by_code=local_by_code,
+            local_by_name=local_by_name,
+        )
+        v["store_code_canon"] = canon_code
+        v["store_href"] = _local_store_href(canon_code)
+        if canon_name and not v.get("store_name"):
+            v["store_name"] = canon_name
         if v.get("sender_phone"):
             v["sender_phone"] = mask_phone(v.get("sender_phone"))
         for text_key in ("store_name", "region", "vehicle_model", "current_stage", "sender_name"):
@@ -1051,18 +1303,27 @@ def contacts_page():
     stores = stores_config.get("stores", {})
     regions = stores_config.get("regions", {})
     national = stores_config.get("national_recipients", {})
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
 
     store_list = []
     for code, info in stores.items():
         manager = info.get("service_manager") or {}
         supervisor = info.get("supervisor") or {}
+        canon_code, canon_name = _resolve_store_ref(
+            code,
+            info.get("name", ""),
+            local_by_code=local_by_code,
+            local_by_name=local_by_name,
+        )
+        eff_code = canon_code or str(code or "").strip().upper()
         store_list.append(
             {
-                "code": code,
-                "name": info.get("name", ""),
-                "region": info.get("region", ""),
-                "supervisor": supervisor.get("name", ""),
-                "manager": manager.get("name", ""),
+                "code": eff_code or code,
+                "store_href": _local_store_href(eff_code),
+                "name": mask_sensitive_text(info.get("name", "") or canon_name),
+                "region": mask_sensitive_text(info.get("region", "")),
+                "supervisor": mask_sensitive_text(supervisor.get("name", "")),
+                "manager": mask_sensitive_text(manager.get("name", "")),
                 "manager_ok": bool(manager.get("open_id") or manager.get("phone")),
             }
         )
@@ -1079,6 +1340,221 @@ def contacts_page():
         national_list=national_list,
         staff_options=staff_options,
         can_edit=_is_admin_request(),
+    )
+
+
+@app.route("/stores/<store_code>")
+def store_detail_page(store_code: str):
+    raw_code = str(store_code or "").strip().upper()
+    host_hdr = _entity_host_header()
+    stores_config = load_stores_config()
+    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
+
+    detail = _lookup_store_detail(raw_code, host_header=host_hdr)
+    detail_code = str(detail.get("code") or "").strip().upper()
+    canon_code = detail_code or raw_code
+    local_store = local_by_code.get(canon_code) or local_by_code.get(raw_code)
+    if local_store is None and detail.get("name"):
+        local_store = local_by_name.get(str(detail.get("name") or "").strip())
+
+    match_codes = {c for c in (raw_code, canon_code, str((local_store or {}).get("code") or "").strip().upper()) if c}
+    legacy_code = str(detail.get("legacy_code") or "").strip().upper()
+    if legacy_code:
+        match_codes.add(legacy_code)
+
+    store_name = mask_sensitive_text(
+        str(detail.get("name") or (local_store or {}).get("name") or "").strip()
+    )
+    store_region = mask_sensitive_text(
+        str(detail.get("region") or (local_store or {}).get("region") or "").strip()
+    )
+    supervisor_name = mask_sensitive_text(
+        str(((local_store or {}).get("supervisor") or {}).get("name") or detail.get("supervisor_name") or "").strip()
+    )
+    service_manager_names = _extract_manager_names(local_store, detail)
+
+    # 1) 本店当前在修与超期事故车工单
+    snapshot = _find_latest_snapshot()
+    alert_levels = get_overdue_levels()
+    min_threshold = min((lv["threshold"] for lv in alert_levels), default=7)
+    severe_threshold = alert_levels[1]["threshold"] if len(alert_levels) >= 2 else max(min_threshold, 10)
+    alert_history = _load_alert_history()
+
+    orders: list[dict] = []
+    store_order_vins: set[str] = set()
+    snapshot_date = ""
+    if snapshot:
+        snapshot_date = str(snapshot.get("snapshot_date") or "")
+        all_records = [
+            r for r in apply_store_groups_to_records(snapshot.get("records", []))
+            if r.get("_store_group_status") != "non_store"
+        ]
+        for rec in all_records:
+            if rec.get("is_qc_completed") or rec.get("current_stage") == "已作废":
+                continue
+            r_code, r_name = _resolve_store_ref(
+                rec.get("store_code"),
+                rec.get("store_name"),
+                local_by_code=local_by_code,
+                local_by_name=local_by_name,
+            )
+            raw_rec_code = str(rec.get("store_code") or "").strip().upper()
+            matched = (
+                (r_code and r_code in match_codes)
+                or (raw_rec_code and raw_rec_code in match_codes)
+                or (store_name and r_name and r_name == store_name)
+            )
+            if not matched:
+                continue
+            row = dict(rec)
+            days = int(row.get("days_in_shop") or 0)
+            row["days_in_shop"] = days
+            row["is_overdue"] = days >= min_threshold
+            row["level_label"] = ""
+            row["level_color"] = ""
+            for lv in reversed(alert_levels):
+                if days >= lv["threshold"]:
+                    row["level_label"] = lv["label"]
+                    row["level_color"] = lv.get("color", "yellow")
+                    break
+            vin_u = str(row.get("vin") or "").strip().upper()
+            if vin_u:
+                store_order_vins.add(vin_u)
+            if not store_name and row.get("store_name"):
+                store_name = mask_sensitive_text(str(row.get("store_name") or "").strip())
+            if not store_region and row.get("region"):
+                store_region = mask_sensitive_text(str(row.get("region") or "").strip())
+            orders.append(row)
+
+    orders.sort(key=lambda r: (int(r.get("days_in_shop") or 0), str(r.get("vin") or "")), reverse=True)
+
+    # 2) 本店近期告警与通知记录
+    raw_logs = _load_recent_logs(200)
+    candidate_vins = set(store_order_vins)
+    for lg in raw_logs:
+        v = str(lg.get("vin") or "").strip().upper()
+        if v:
+            candidate_vins.add(v)
+    entity_lookup = (
+        _lookup_vehicles_owners(vins=sorted(candidate_vins), host_header=host_hdr)
+        if candidate_vins
+        else {"by_vin": {}, "by_owner": {}}
+    )
+    by_vin = entity_lookup.get("by_vin") or {}
+
+    for row in orders:
+        fallback_owner = str(
+            row.get("owner_name") or row.get("customer_name") or row.get("sender_name") or ""
+        ).strip()
+        entity_fields = _resolve_vin_owner_fields(
+            row.get("vin"),
+            by_vin,
+            host_header=host_hdr,
+            fallback_owner_name=fallback_owner,
+        )
+        entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
+        row.update(entity_fields)
+        if row.get("sender_phone"):
+            row["sender_phone"] = mask_phone(row.get("sender_phone"))
+        for text_key in ("store_name", "region", "vehicle_model", "current_stage", "sender_name"):
+            if row.get(text_key):
+                row[text_key] = mask_sensitive_text(row.get(text_key))
+
+    store_logs: list[dict] = []
+    for log in reversed(raw_logs):
+        vin_u = str(log.get("vin") or "").strip().upper()
+        vinfo = by_vin.get(vin_u) if vin_u and isinstance(by_vin.get(vin_u), dict) else {}
+        log_sc_raw = str(log.get("store_code") or "").strip().upper()
+        log_sc_canon, _ = _resolve_store_ref(
+            log.get("store_code"),
+            log.get("store_name"),
+            local_by_code=local_by_code,
+            local_by_name=local_by_name,
+        )
+        v_store_code = str(vinfo.get("store_code") or "").strip().upper()
+        matched_log = (
+            (log_sc_raw and log_sc_raw in match_codes)
+            or (log_sc_canon and log_sc_canon in match_codes)
+            or (vin_u and vin_u in store_order_vins)
+            or (v_store_code and v_store_code in match_codes)
+        )
+        if not matched_log:
+            continue
+        item = dict(log)
+        item["recipient_name"] = mask_sensitive_text(
+            resolve_person_name(
+                open_id=str(item.get("open_id") or ""),
+                phone=str(item.get("phone") or ""),
+                name=str(item.get("recipient_name") or ""),
+                stores_config=stores_config,
+            )
+            or "外部接收人"
+        )
+        if item.get("phone"):
+            item["phone"] = mask_phone(item.get("phone"))
+        if item.get("error"):
+            item["error"] = mask_sensitive_text(item.get("error"))
+        if item.get("todo_error"):
+            item["todo_error"] = mask_sensitive_text(item.get("todo_error"))
+        entity_fields = _resolve_vin_owner_fields(
+            item.get("vin"),
+            by_vin,
+            host_header=host_hdr,
+        )
+        entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
+        item.update(entity_fields)
+        store_logs.append(item)
+        if len(store_logs) >= 30:
+            break
+
+    raw_status = str(
+        detail.get("store_status") or detail.get("status") or (local_store or {}).get("status") or ""
+    ).strip().lower()
+    is_known = bool(detail.get("found") or local_store or orders or store_logs)
+    if raw_status == "retired":
+        store_status = "retired"
+    elif is_known:
+        store_status = "active"
+    else:
+        store_status = "unknown"
+
+    store_info = {
+        "code": canon_code or raw_code,
+        "name": store_name,
+        "full_name": mask_sensitive_text(str(detail.get("full_name") or "").strip()),
+        "region": store_region,
+        "store_type": mask_sensitive_text(str(detail.get("store_type") or "").strip()),
+        "store_func": mask_sensitive_text(str(detail.get("store_func") or "").strip()),
+        "province": mask_sensitive_text(str(detail.get("province") or (local_store or {}).get("province") or "").strip()),
+        "city": mask_sensitive_text(str(detail.get("city") or (local_store or {}).get("city") or "").strip()),
+        "supervisor_name": supervisor_name,
+        "service_manager_names": service_manager_names,
+        "status": store_status,
+        "is_known": is_known,
+    }
+    cross_links = _build_store_cross_links(
+        store_info["code"],
+        current_system="accident",
+        host_header=host_hdr,
+    )
+    stats = {
+        "active_count": len(orders),
+        "overdue_count": sum(1 for o in orders if o.get("is_overdue")),
+        "severe_count": sum(1 for o in orders if int(o.get("days_in_shop") or 0) >= severe_threshold),
+        "log_count": len(store_logs),
+        "min_threshold": min_threshold,
+        "severe_threshold": severe_threshold,
+        "snapshot_date": snapshot_date,
+    }
+
+    return render_template(
+        "store_detail.html",
+        store=store_info,
+        cross_links=cross_links,
+        stats=stats,
+        orders=orders,
+        store_logs=store_logs,
+        alert_history=alert_history,
     )
 
 

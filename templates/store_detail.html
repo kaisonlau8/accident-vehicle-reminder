@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block title %}{{ store.name or store.code }} — 事故车提醒系统{% endblock %}
+{% block content %}
+<style>
+  .store-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .store-head-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .store-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .store-title-row h2 { margin: 0; font-size: 20px; line-height: 1.3; color: var(--color-text-primary, #0a0a0a); }
+  .store-code-pill {
+    display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
+    border-radius: var(--radius-full, 999px);
+    background: var(--color-background-secondary-default, #f3f4f6);
+    border: 1px solid var(--color-separator-border, #e5e5e5);
+    font: 600 12.5px/1 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    color: var(--color-text-secondary, #525252);
+  }
+  .store-cross-nav {
+    display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    padding: 6px; margin-bottom: 16px;
+    background: var(--color-background-primary-default, #fff);
+    border: 1px solid var(--color-separator-border, #e5e5e5);
+    border-radius: var(--radius-xl, 14px);
+  }
+  .store-cross-nav::-webkit-scrollbar { display: none; }
+  .store-cross-link {
+    display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px;
+    border-radius: var(--radius-2lg, 10px); white-space: nowrap; flex: none;
+    text-decoration: none; font: var(--type-body-medium);
+    color: var(--color-text-secondary, #525252);
+    transition: background-color 0.16s ease, color 0.16s ease;
+  }
+  @media (hover: hover) {
+    .store-cross-link:hover {
+      background: var(--color-dropdown-item-hover-background, #f5f5f5);
+      color: var(--color-text-primary, #0a0a0a);
+    }
+  }
+  .store-cross-link.is-active {
+    background: var(--color-pill-tab-blue-selected-background, #eff6ff);
+    color: var(--color-button-ghost-foreground, #1677ff);
+    font-weight: 600;
+  }
+  .store-cross-link:focus-visible {
+    outline: 2px solid var(--color-button-ghost-foreground, #1677ff);
+    outline-offset: 2px;
+  }
+  .store-meta-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 18px;
+  }
+  .store-meta-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .store-meta-label { font-size: 12.5px; color: var(--color-text-secondary, #737373); }
+  .store-meta-value { font-size: 14px; font-weight: 500; color: var(--color-text-primary, #171717); word-break: break-word; }
+  .store-empty {
+    padding: 24px 16px; text-align: center;
+    color: var(--color-text-secondary, #737373); font-size: 14px;
+  }
+</style>
+
+<div class="store-head">
+  <div class="store-head-main">
+    <div class="store-title-row">
+      <h2>{{ store.name or store.code }}</h2>
+      <span class="store-code-pill">{{ store.code }}</span>
+      {% if store.status == 'retired' %}
+        <span class="badge badge-red">已退网</span>
+      {% elif not store.is_known %}
+        <span class="badge badge-orange">未收录门店</span>
+      {% endif %}
+      {% if store.store_type %}<span class="badge badge-blue">{{ store.store_type }}</span>{% endif %}
+      {% if store.store_func %}<span class="badge badge-green">{{ store.store_func }}</span>{% endif %}
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+    <a href="/contacts" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-arrow-left"/></svg>门店联系人</a>
+    <a href="/data" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>全部超期明细</a>
+  </div>
+</div>
+
+{% if cross_links %}
+<nav class="store-cross-nav" aria-label="跨系统单店切换">
+  {% for link in cross_links %}
+    <a
+      class="store-cross-link{{ ' is-active' if link.active else '' }}"
+      href="{{ link.url }}"
+      {% if link.active %}aria-current="page"{% endif %}
+      data-ds-link="off"
+    >{{ link.label }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+{% if not store.is_known %}
+<div class="card">
+  <div class="store-empty">
+    当前门店目录与工单快照中未找到编码为 <strong>{{ store.code }}</strong> 的门店记录，可通过上方切换栏查看其他业务系统档案。
+  </div>
+</div>
+{% else %}
+<div class="card">
+  <div class="store-meta-grid">
+    <div class="store-meta-item">
+      <span class="store-meta-label">所属区域</span>
+      <span class="store-meta-value">{{ store.region or '—' }}</span>
+    </div>
+    <div class="store-meta-item">
+      <span class="store-meta-label">省市</span>
+      <span class="store-meta-value">{{ [store.province, store.city] | select | join(' · ') or '—' }}</span>
+    </div>
+    <div class="store-meta-item">
+      <span class="store-meta-label">服务督导</span>
+      <span class="store-meta-value">{{ store.supervisor_name or '未配置' }}</span>
+    </div>
+    <div class="store-meta-item">
+      <span class="store-meta-label">售后负责人</span>
+      <span class="store-meta-value">{{ store.service_manager_names | join('、') if store.service_manager_names else '未配置' }}</span>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid">
+  <div class="stat">
+    <div class="num">{{ stats.active_count }}</div>
+    <div class="label">在修事故车</div>
+  </div>
+  <div class="stat">
+    <div class="num" style="color:{% if stats.overdue_count %}var(--orange){% else %}var(--turquoise){% endif %};">{{ stats.overdue_count }}</div>
+    <div class="label">≥{{ stats.min_threshold }}天超期</div>
+  </div>
+  <div class="stat">
+    <div class="num" style="color:{% if stats.severe_count %}var(--red){% else %}var(--color-text-primary){% endif %};">{{ stats.severe_count }}</div>
+    <div class="label">≥{{ stats.severe_threshold }}天重点跟进</div>
+  </div>
+  <div class="stat">
+    <div class="num">{{ stats.log_count }}</div>
+    <div class="label">近期告警记录</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>本店在修事故车明细 {% if stats.snapshot_date %}<span class="badge badge-blue">{{ stats.snapshot_date }}</span>{% endif %}</h2>
+  {% if orders %}
+  <div class="table-scroll" role="region" aria-label="本店在修事故车明细（可横向滚动）" tabindex="0">
+    <table data-ds-primary>
+      <thead>
+        <tr>
+          <th>状态</th>
+          <th>VIN</th>
+          <th>车主</th>
+          <th>车型</th>
+          <th>进店时间</th>
+          <th>在店天数</th>
+          <th>当前节点</th>
+          <th>提醒次数</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in orders %}
+        <tr>
+          <td>
+            {% if v.level_label %}
+              <span class="badge badge-{{ v.level_color or 'yellow' }}"><svg class="ai" aria-hidden="true"><use href="#i-warning"/></svg>{{ v.level_label }}</span>
+            {% else %}
+              <span class="badge badge-blue">在修</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if v.vin_display and v.vehicle_url %}
+              <a class="entity-link entity-link-vin" href="{{ v.vehicle_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ v.vin_display }}</a>
+            {% else %}
+              {{ v.vin or '—' }}
+            {% endif %}
+          </td>
+          <td>
+            {% if v.owner_url and (v.owner_name or v.owner_id) %}
+              <a class="entity-link" href="{{ v.owner_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ v.owner_name or v.owner_id }}</a>
+            {% elif v.owner_name %}
+              {{ v.owner_name }}
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td>{{ v.vehicle_model or '—' }}</td>
+          <td>{{ v.entry_date or '—' }}</td>
+          <td style="font-weight:600; color: {% if v.days_in_shop >= 14 %}var(--red){% elif v.days_in_shop >= 10 %}var(--orange){% else %}var(--color-text-secondary){% endif %};">
+            {{ v.days_in_shop }}
+          </td>
+          <td>{{ v.current_stage or '—' }}</td>
+          <td>
+            {% set hist = alert_history.get(v.vin) %}
+            {% if hist %}
+              第{{ hist.alert_count }}次<br><span style="font-size:12px;color:var(--gray);">首次: <span class="ds-nowrap">{{ hist.first_alert_date }}</span></span>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="store-empty">当前暂无在修事故车工单。</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>本店近期告警与通知记录</h2>
+  {% if store_logs %}
+  <div class="table-scroll" role="region" aria-label="本店近期告警与通知记录（可横向滚动）" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th>时间</th>
+          <th>规则</th>
+          <th>VIN</th>
+          <th>车主</th>
+          <th>接收人</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in store_logs %}
+        <tr>
+          <td>{{ log.ts or '—' }}</td>
+          <td>规则 {{ log.rule }}</td>
+          <td>
+            {% if log.vin_display and log.vehicle_url %}
+              <a class="entity-link entity-link-vin" href="{{ log.vehicle_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ log.vin_display }}</a>
+            {% else %}
+              门店汇总
+            {% endif %}
+          </td>
+          <td>
+            {% if log.owner_url and (log.owner_name or log.owner_id) %}
+              <a class="entity-link" href="{{ log.owner_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ log.owner_name or log.owner_id }}</a>
+            {% elif log.owner_name %}
+              {{ log.owner_name }}
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td>{{ log.recipient_name }}</td>
+          <td><span class="badge {% if log.status == 'sent' %}badge-green{% else %}badge-red{% endif %}">{{ '已发送' if log.status == 'sent' else ('失败' if log.status == 'failed' else log.status) }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="store-empty">近期暂无告警与通知发送记录。</div>
+  {% endif %}
+</div>
+{% endblock %}

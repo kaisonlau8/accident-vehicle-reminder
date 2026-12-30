@@ -36,8 +36,20 @@
     <tbody>
     {% for s in store_list %}
     <tr>
-      <td>{{ s.code }}</td>
-      <td>{{ s.name | nobreak_tail }}</td>
+      <td>
+        {% if s.store_href and s.code %}
+          <a class="entity-link entity-link-vin" href="{{ s.store_href }}" data-ds-link="off">{{ s.code }}</a>
+        {% else %}
+          {{ s.code }}
+        {% endif %}
+      </td>
+      <td>
+        {% if s.store_href and s.name %}
+          <a class="entity-link" href="{{ s.store_href }}" data-ds-link="off">{{ s.name | nobreak_tail }}</a>
+        {% else %}
+          {{ s.name | nobreak_tail }}
+        {% endif %}
+      </td>
       <td>{{ s.region }}</td>
       <td>{{ s.supervisor }}</td>
       <td>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
