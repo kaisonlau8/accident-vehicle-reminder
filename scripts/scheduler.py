@@ -30,6 +30,7 @@ from message_dispatcher import (
     dispatch_region_reports,
     dispatch_national_report,
 )
+from privacy_utils import mask_phone
 from time_utils import beijing_now, beijing_strftime
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
@@ -167,7 +168,7 @@ def _crawl_and_import(*, force_refresh: bool = False) -> dict | None:
 def run_morning_alerts(xlsx_path: str | None = None, skip_crawl: bool = False, test_phone: str | None = None):
     """执行 10:00 任务（规则 1 告警 + 规则 3/4 门店/区域报表）。"""
     print("=" * 50)
-    mode_tag = f" [测试→{test_phone}]" if test_phone else ""
+    mode_tag = f" [测试→{mask_phone(test_phone)}]" if test_phone else ""
     print(f"[10:00] 事故车超期告警 + 门店/区域报表{mode_tag} — {beijing_strftime('%Y-%m-%d %H:%M')} (北京时间)")
     print("=" * 50)
 
@@ -240,7 +241,7 @@ def run_morning_alerts(xlsx_path: str | None = None, skip_crawl: bool = False, t
 def run_evening_reports(xlsx_path: str | None = None, skip_crawl: bool = False, test_phone: str | None = None):
     """执行 17:00 报表任务（规则 3 + 4 + 5）。"""
     print("=" * 50)
-    mode_tag = f" [测试→{test_phone}]" if test_phone else ""
+    mode_tag = f" [测试→{mask_phone(test_phone)}]" if test_phone else ""
     print(f"[17:00] 事故车超期日报{mode_tag} — {beijing_strftime('%Y-%m-%d %H:%M')} (北京时间)")
     print("=" * 50)
 
@@ -306,7 +307,7 @@ def run_evening_reports(xlsx_path: str | None = None, skip_crawl: bool = False, 
 def run_test_mode(xlsx_path: str | None = None, skip_crawl: bool = False, test_phone: str = DEFAULT_TEST_PHONE):
     """测试模式：爬取+导入+全部规则，所有消息发给测试手机号。"""
     print("*" * 50)
-    print(f"[测试模式] 所有消息发送给 {test_phone}")
+    print(f"[测试模式] 所有消息发送给 {mask_phone(test_phone)}")
     print("*" * 50)
 
     run_morning_alerts(xlsx_path, skip_crawl=skip_crawl, test_phone=test_phone)

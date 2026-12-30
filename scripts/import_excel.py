@@ -17,6 +17,7 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 
 import openpyxl
+from privacy_utils import mask_phone, mask_sensitive_text
 from time_utils import beijing_today, beijing_iso
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "repair_orders"
@@ -119,8 +120,8 @@ def import_excel(xlsx_path: str) -> dict:
             "vehicle_model": str(row_dict.get("车系名称", "") or "").strip(),
             "days_in_shop": days_in_shop,
             "is_qc_completed": _is_qc_completed(status),
-            "sender_name": str(row_dict.get("送修人", "") or "").strip(),
-            "sender_phone": str(row_dict.get("送修人电话", "") or "").strip(),
+            "sender_name": mask_sensitive_text(str(row_dict.get("送修人", "") or "").strip()),
+            "sender_phone": mask_phone(str(row_dict.get("送修人电话", "") or "").strip()),
         }
         records.append(record)
 

@@ -49,6 +49,7 @@ from report_generator import (  # noqa: E402
     generate_all_store_reports,
     generate_national_report,
 )
+from privacy_utils import mask_phone, mask_sensitive_text  # noqa: E402
 from rule_engine import (  # noqa: E402
     DEFAULT_OVERDUE_THRESHOLDS,
     apply_store_groups_to_records,
@@ -228,7 +229,7 @@ contacts_sync_state = {
 def _sanitize_ui_text(raw: str) -> str:
     if not raw:
         return ""
-    text = str(raw)
+    text = mask_sensitive_text(str(raw))
     for src, dst in (
         ("Playwright", "浏览器"),
         ("playwright", "浏览器"),
@@ -594,7 +595,7 @@ def dashboard():
     recent_logs = []
     for log in raw_logs:
         item = dict(log)
-        item["recipient_name"] = (
+        item["recipient_name"] = mask_sensitive_text(
             resolve_person_name(
                 open_id=str(item.get("open_id") or ""),
                 phone=str(item.get("phone") or ""),
@@ -603,13 +604,19 @@ def dashboard():
             )
             or "外部接收人"
         )
-        item.update(
-            _resolve_vin_owner_fields(
-                item.get("vin"),
-                by_vin,
-                host_header=host_hdr,
-            )
+        if item.get("phone"):
+            item["phone"] = mask_phone(item.get("phone"))
+        if item.get("error"):
+            item["error"] = mask_sensitive_text(item.get("error"))
+        if item.get("todo_error"):
+            item["todo_error"] = mask_sensitive_text(item.get("todo_error"))
+        entity_fields = _resolve_vin_owner_fields(
+            item.get("vin"),
+            by_vin,
+            host_header=host_hdr,
         )
+        entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
+        item.update(entity_fields)
         recent_logs.append(item)
     hub_info = get_hub_status()
 
@@ -901,14 +908,19 @@ def data_page():
         fallback_owner = str(
             v.get("owner_name") or v.get("customer_name") or v.get("sender_name") or ""
         ).strip()
-        v.update(
-            _resolve_vin_owner_fields(
-                v.get("vin"),
-                by_vin,
-                host_header=host_hdr,
-                fallback_owner_name=fallback_owner,
-            )
+        entity_fields = _resolve_vin_owner_fields(
+            v.get("vin"),
+            by_vin,
+            host_header=host_hdr,
+            fallback_owner_name=fallback_owner,
         )
+        entity_fields["owner_name"] = mask_sensitive_text(entity_fields.get("owner_name") or "")
+        v.update(entity_fields)
+        if v.get("sender_phone"):
+            v["sender_phone"] = mask_phone(v.get("sender_phone"))
+        for text_key in ("store_name", "region", "vehicle_model", "current_stage", "sender_name"):
+            if v.get(text_key):
+                v[text_key] = mask_sensitive_text(v.get(text_key))
 
     snap_info = {
         "date": snapshot.get("snapshot_date", ""),
@@ -1155,7 +1167,7 @@ def api_status():
             "task_running": task_status["running"],
             "task_name": task_status["task"],
             "task_started": task_status["started_at"],
-            "task_log_tail": task_status["log_lines"][-10:] if task_status["log_lines"] else [],
+            "task_log_tail": [_sanitize_ui_text(line) for line in (task_status["log_lines"][-10:] if task_status["log_lines"] else [])],
             "alert_vin_count": len(alert_history),
             "next_fire": (
                 _compute_next_fire_label()
@@ -1344,7 +1356,7 @@ def api_clear_cache():
 def _run_test_mode(test_phone=_DEFAULT_TEST_PHONE, skip_crawl=False):
     from scheduler import run_evening_reports, run_morning_alerts
 
-    print(f"[测试模式] 所有消息发送给 {test_phone}")
+    print(f"[测试模式] 所有消息发送给 {mask_phone(test_phone)}")
     run_morning_alerts(skip_crawl=skip_crawl, test_phone=test_phone)
     run_evening_reports(skip_crawl=skip_crawl, test_phone=test_phone)
 
@@ -1444,7 +1456,7 @@ def _current_notify_actor() -> str:
         raw = str(getattr(sess, "display", "") or getattr(sess, "name", "") or "").strip()
         if raw:
             resolved = resolve_person_name(phone=raw, name=raw)
-            return resolved or raw
+            return resolved or mask_sensitive_text(raw)
     return "管理员"
 
 

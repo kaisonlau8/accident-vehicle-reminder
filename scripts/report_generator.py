@@ -7,6 +7,8 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from privacy_utils import mask_sensitive_text
+
 REPORTS_DIR = Path(__file__).resolve().parent.parent / "data" / "reports"
 
 
@@ -43,7 +45,7 @@ def generate_national_report(rule_results: dict) -> str:
     ws2 = wb.create_sheet("区域汇总")
     ws2.append(["区域", "7~10天未完工", "10~14天未完工", "≥14天未完工"])
     for r in national.get("regions", []):
-        ws2.append([r["region"], r["count_7d"], r["count_10d"], r["count_14d"]])
+        ws2.append([mask_sensitive_text(r["region"]), r["count_7d"], r["count_10d"], r["count_14d"]])
     _style_header(ws2)
 
     # ── Sheet 3: 超期车辆明细 ──────────────────────────────
@@ -53,9 +55,15 @@ def generate_national_report(rule_results: dict) -> str:
         level = alert.get("level", {})
         level_label = level.get("label", "") if level else ""
         ws3.append([
-            alert["store_code"], alert["store_name"], alert["region"],
-            alert["vin"], alert.get("vehicle_model", ""), alert.get("entry_date", ""),
-            alert["days_in_shop"], alert["current_stage"], level_label,
+            alert["store_code"],
+            mask_sensitive_text(alert["store_name"]),
+            mask_sensitive_text(alert["region"]),
+            alert["vin"],
+            mask_sensitive_text(alert.get("vehicle_model", "")),
+            alert.get("entry_date", ""),
+            alert["days_in_shop"],
+            mask_sensitive_text(alert["current_stage"]),
+            mask_sensitive_text(level_label),
         ])
     _style_header(ws3)
 
@@ -63,7 +71,7 @@ def generate_national_report(rule_results: dict) -> str:
     ws4 = wb.create_sheet("各门店汇总")
     ws4.append(["门店编码", "门店名称", "区域", "在修总数", "7~10天未完工", "10~14天未完工", "≥14天未完工"])
     for sc, sr in rule_results.get("store_reports", {}).items():
-        ws4.append([sc, sr["store_name"], sr["region"], sr["total"], sr["count_7d"], sr["count_10d"], sr["count_14d"]])
+        ws4.append([sc, mask_sensitive_text(sr["store_name"]), mask_sensitive_text(sr["region"]), sr["total"], sr["count_7d"], sr["count_10d"], sr["count_14d"]])
     _style_header(ws4)
 
     output_path = REPORTS_DIR / f"national_report_{snapshot}.xlsx"
@@ -81,10 +89,10 @@ def generate_region_report_excel(region_name: str, region_data: dict, rule_resul
 
     # ── Sheet 1: 区域汇总 ──────────────────────────────────
     ws = wb.active
-    ws.title = f"{region_name}汇总"
+    ws.title = f"{mask_sensitive_text(region_name)}汇总"
     ws.append(["门店名称", "在修车辆", "7~10天未完工", "10~14天未完工", "≥14天未完工"])
     for s in region_data.get("stores_summary", []):
-        ws.append([s["store_name"], s.get("total", ""), s["count_7d"], s["count_10d"], s["count_14d"]])
+        ws.append([mask_sensitive_text(s["store_name"]), s.get("total", ""), s["count_7d"], s["count_10d"], s["count_14d"]])
     _style_header(ws)
 
     # ── Sheet 2: 超期车辆明细 ──────────────────────────────
@@ -96,9 +104,13 @@ def generate_region_report_excel(region_name: str, region_data: dict, rule_resul
         level = alert.get("level", {})
         level_label = level.get("label", "") if level else ""
         ws2.append([
-            alert["store_name"], alert["vin"], alert.get("vehicle_model", ""),
-            alert.get("entry_date", ""), alert["days_in_shop"],
-            alert["current_stage"], level_label,
+            mask_sensitive_text(alert["store_name"]),
+            alert["vin"],
+            mask_sensitive_text(alert.get("vehicle_model", "")),
+            alert.get("entry_date", ""),
+            alert["days_in_shop"],
+            mask_sensitive_text(alert["current_stage"]),
+            mask_sensitive_text(level_label),
         ])
     _style_header(ws2)
 
@@ -128,7 +140,7 @@ def generate_store_report_excel(store_code: str, store_data: dict, rule_results:
 
     # ── Sheet 1: 门店汇总 ──────────────────────────────────
     ws = wb.active
-    ws.title = f"{store_name}汇总"
+    ws.title = f"{mask_sensitive_text(store_name)}汇总"
     ws.append(["指标", "数值"])
     ws.append(["在修车辆总数", store_data.get("total", 0)])
     ws.append(["7~10天未完工", store_data.get("count_7d", 0)])
@@ -145,9 +157,12 @@ def generate_store_report_excel(store_code: str, store_data: dict, rule_results:
         level = v.get("level")
         level_label = level.get("label", "") if level else ""
         ws2.append([
-            v.get("vin", ""), v.get("vehicle_model", ""),
-            v.get("entry_date", ""), v.get("days_in_shop", 0),
-            v.get("current_stage", ""), level_label,
+            v.get("vin", ""),
+            mask_sensitive_text(v.get("vehicle_model", "")),
+            v.get("entry_date", ""),
+            v.get("days_in_shop", 0),
+            mask_sensitive_text(v.get("current_stage", "")),
+            mask_sensitive_text(level_label),
         ])
     _style_header(ws2)
 

@@ -17,6 +17,8 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
+from privacy_utils import mask_phone, mask_sensitive_text  # noqa: E402
+
 try:
     from mhero_auth.heroclaw import (
         HeroClawClient,
@@ -252,7 +254,7 @@ def resolve_phone_to_open_id(phone: str) -> str | None:
                 _save_recipients_cache()
                 return oid
         except Exception as exc:  # noqa: BLE001
-            print(f"[WARN] HeroClaw 解析手机号 {phone} 异常，回退直连: {exc}")
+            print(f"[WARN] HeroClaw 解析手机号 {mask_phone(phone)} 异常，回退直连: {mask_sensitive_text(exc)}")
 
     resp = requests.post(
         f"{BASE_URL}/contact/v3/users/batch_get_id?user_id_type=open_id",
@@ -263,12 +265,12 @@ def resolve_phone_to_open_id(phone: str) -> str | None:
     resp.raise_for_status()
     data = resp.json()
     if data.get("code") != 0:
-        print(f"[WARN] 解析手机号 {phone} 失败: {data.get('msg')}")
+        print(f"[WARN] 解析手机号 {mask_phone(phone)} 失败: {mask_sensitive_text(data.get('msg'))}")
         return None
 
     user_list = data.get("data", {}).get("user_list", [])
     if not user_list:
-        print(f"[WARN] 手机号 {phone} 未找到飞书用户")
+        print(f"[WARN] 手机号 {mask_phone(phone)} 未找到飞书用户")
         return None
 
     open_id = user_list[0].get("user_id") or user_list[0].get("open_id")
@@ -309,7 +311,7 @@ def send_text_message(
         action_url=str(action_url or meta.get("action_url") or ""),
         action_label=str(action_label or meta.get("action_label") or ""),
     )
-    eff_text = ensure_text_action_link(text, eff_url, eff_label)
+    eff_text = ensure_text_action_link(mask_sensitive_text(text), eff_url, eff_label)
     if HeroClawClient is not None and is_heroclaw_enabled():
         try:
             res = HeroClawClient("accident").send_text(
@@ -514,8 +516,8 @@ def build_alert_card(
                 {
                     "tag": "div",
                     "fields": [
-                        {"is_short": True, "text": {"tag": "lark_md", "content": f"**门店**: {alert.get('store_name', '')}"}},
-                        {"is_short": True, "text": {"tag": "lark_md", "content": f"**车型**: {alert.get('vehicle_model', '')}"}},
+                        {"is_short": True, "text": {"tag": "lark_md", "content": f"**门店**: {mask_sensitive_text(alert.get('store_name', ''))}"}},
+                        {"is_short": True, "text": {"tag": "lark_md", "content": f"**车型**: {mask_sensitive_text(alert.get('vehicle_model', ''))}"}},
                         {"is_short": True, "text": {"tag": "lark_md", "content": f"**进店时间**: {alert.get('entry_date', '')}"}},
                         {"is_short": True, "text": {"tag": "lark_md", "content": f"**已进店**: {alert.get('days_in_shop', 0)} 天"}},
                     ],
@@ -524,7 +526,7 @@ def build_alert_card(
                     "tag": "div",
                     "fields": [
                         {"is_short": True, "text": {"tag": "lark_md", "content": f"**VIN**: {alert.get('vin', '')}"}},
-                        {"is_short": True, "text": {"tag": "lark_md", "content": f"**当前节点**: {alert.get('current_stage', '')}"}},
+                        {"is_short": True, "text": {"tag": "lark_md", "content": f"**当前节点**: {mask_sensitive_text(alert.get('current_stage', ''))}"}},
                     ],
                 },
                 {"tag": "hr"},
@@ -551,7 +553,7 @@ def build_store_report_card(
     for v in data.get("overdue_vehicles", []):
         level = v.get("level")
         icon = level.get("icon", "⚠️") if level else "⚠️"
-        overdue_rows += f"\n{icon} VIN: {v['vin'][-8:]} | {v['days_in_shop']}天 | 节点: {v['current_stage']}"
+        overdue_rows += f"\n{icon} VIN: {v['vin'][-8:]} | {v['days_in_shop']}天 | 节点: {mask_sensitive_text(v['current_stage'])}"
 
     date_range = data.get("date_range", "")
     title_suffix = f"（{date_range}）" if date_range else ""

@@ -26,6 +26,7 @@ from feishu_client import (
     build_region_report_card,
     build_national_summary_card,
 )
+from privacy_utils import mask_phone, mask_sensitive_text
 from time_utils import beijing_strftime
 from rule_engine import load_todo_config, normalize_todo_config
 
@@ -109,11 +110,17 @@ def _save_alert_history(history: dict, path: Path | None = None) -> None:
 
 
 def _log_followup(entry: dict):
-    """追加写入审计日志。"""
+    """追加写入审计日志（手机号与自由文本中的 11 位手机号/18 位身份证号自动脱敏）。"""
     FOLLOWUP_DIR.mkdir(parents=True, exist_ok=True)
     log_path = FOLLOWUP_DIR / "followup_log.jsonl"
+    safe_entry = dict(entry)
+    if safe_entry.get("phone"):
+        safe_entry["phone"] = mask_phone(safe_entry["phone"])
+    for key in ("error", "todo_error", "recipient_name"):
+        if safe_entry.get(key):
+            safe_entry[key] = mask_sensitive_text(safe_entry[key])
     with open(log_path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        f.write(json.dumps(safe_entry, ensure_ascii=False) + "\n")
 
 
 def _report_todo_enabled() -> bool:
@@ -204,7 +211,7 @@ def _build_rule1_todo_fields(
     if role == "supervisor":
         meta_parts.append("角色：区域督导跟进")
     desc_parts.append(" | ".join(meta_parts))
-    description = "\n".join(desc_parts)
+    description = mask_sensitive_text("\n".join(desc_parts))
 
     due_date = str(
         alert.get("snapshot_date")
