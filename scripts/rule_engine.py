@@ -802,14 +802,40 @@ def load_stores_config() -> dict:
     }
 
 
+def _national_recipients_read_paths() -> list[Path]:
+    paths: list[Path] = []
+    env_path = (os.getenv("ACCIDENT_NATIONAL_RECIPIENTS_PATH") or "").strip()
+    if env_path:
+        paths.append(Path(env_path).expanduser())
+    paths.append(CONFIG_DIR / "stores.local.json")
+    paths.append(CONFIG_DIR / "stores.json")
+    return paths
+
+
+def _extract_national_map(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    if "national_recipients" in raw:
+        nr = raw.get("national_recipients")
+        return dict(nr) if isinstance(nr, dict) else {}
+    if not ({"stores", "regions", "version"} & set(raw.keys())):
+        return dict(raw)
+    return {}
+
+
 def _load_national_recipients() -> dict:
-    stores_json_path = CONFIG_DIR / "stores.json"
-    if not stores_json_path.exists():
-        return {}
-    with open(stores_json_path, "r", encoding="utf-8") as f:
-        legacy = json.load(f)
-    nr = legacy.get("national_recipients", {})
-    return nr if isinstance(nr, dict) else {}
+    for path in _national_recipients_read_paths():
+        if not path.exists():
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        extracted = _extract_national_map(data)
+        if extracted is not None:
+            return extracted
+    return {}
 
 
 _GENERIC_RECIPIENT_NAMES = frozenset({

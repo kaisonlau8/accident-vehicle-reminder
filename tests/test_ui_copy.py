@@ -723,3 +723,49 @@ def test_national_recipients_crud_and_heroclaw_recipient_name_resolution(tmp_pat
     assert send_bodies[0]["recipient_name"] == "张督导"
     assert send_bodies[0]["recipient_role"] == "national"
 
+
+def test_default_stores_json_removes_former_recipient_and_supports_runtime_override(tmp_path: Path, monkeypatch):
+    """验证 git 默认 config/stores.json 不再包含「胡进」，且运行时覆写文件不污染 git 模板。"""
+    import json as _json
+    import rule_engine as _re
+
+    repo_stores_raw = (web_console.PLUGIN_ROOT / "config" / "stores.json").read_text(encoding="utf-8")
+    assert "胡进" not in repo_stores_raw
+    repo_stores_doc = _json.loads(repo_stores_raw)
+    assert "胡进" not in (repo_stores_doc.get("national_recipients") or {})
+
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    template_path = cfg_dir / "stores.json"
+    template_doc = {"version": "template", "stores": {}, "regions": {}, "national_recipients": {"模板甲": {"open_id": "ou_tpl_1", "phone": ""}}}
+    template_path.write_text(_json.dumps(template_doc, ensure_ascii=False), encoding="utf-8")
+
+    monkeypatch.setattr(_re, "CONFIG_DIR", cfg_dir)
+    monkeypatch.setattr(web_console, "CONFIG_DIR", cfg_dir)
+    monkeypatch.delenv("ACCIDENT_NATIONAL_RECIPIENTS_PATH", raising=False)
+    monkeypatch.setattr(
+        web_console,
+        "load_stores_config",
+        lambda: {"stores": {}, "regions": {}, "national_recipients": _re._load_national_recipients()},
+    )
+
+    # 1) 未设外部路径时，写入自动落盘到 gitignored 的 config/stores.local.json，不修改 config/stores.json
+    client = web_console.app.test_client()
+    r1 = client.post("/api/contacts/national", json={"name": "本地覆写乙", "open_id": "ou_loc_2"})
+    assert r1.status_code == 200
+    assert (cfg_dir / "stores.local.json").exists()
+    assert _json.loads(template_path.read_text(encoding="utf-8")) == template_doc
+    assert "本地覆写乙" in _re._load_national_recipients()
+
+    # 2) 配置 ACCIDENT_NATIONAL_RECIPIENTS_PATH 时，读写完全指向独立运行目录文件
+    ext_path = tmp_path / "runtime" / "national_recipients.json"
+    ext_path.parent.mkdir(parents=True, exist_ok=True)
+    ext_path.write_text(_json.dumps({"national_recipients": {"外部丙": {"open_id": "ou_ext_3", "phone": ""}}}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("ACCIDENT_NATIONAL_RECIPIENTS_PATH", str(ext_path))
+
+    assert list(_re._load_national_recipients().keys()) == ["外部丙"]
+    r2 = client.post("/api/contacts/national", json={"name": "外部丁", "open_id": "ou_ext_4"})
+    assert r2.status_code == 200
+    assert set(_re._load_national_recipients().keys()) == {"外部丙", "外部丁"}
+    assert "外部丁" in _json.loads(ext_path.read_text(encoding="utf-8"))["national_recipients"]
+

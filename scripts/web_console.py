@@ -539,18 +539,39 @@ def _list_reports() -> list[dict]:
     return reports
 
 
+def _national_stores_write_path() -> Path:
+    env_path = (os.getenv("ACCIDENT_NATIONAL_RECIPIENTS_PATH") or "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    return CONFIG_DIR / "stores.local.json"
+
+
 def _load_stores_json() -> dict:
-    path = CONFIG_DIR / "stores.json"
-    if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
+    candidates: list[Path] = []
+    env_path = (os.getenv("ACCIDENT_NATIONAL_RECIPIENTS_PATH") or "").strip()
+    if env_path:
+        candidates.append(Path(env_path).expanduser())
+    candidates.append(CONFIG_DIR / "stores.local.json")
+    candidates.append(CONFIG_DIR / "stores.json")
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            if "national_recipients" in data:
                 return data
+            if not ({"stores", "regions", "version"} & set(data.keys())):
+                return {"version": "runtime", "stores": {}, "regions": {}, "national_recipients": dict(data)}
+            return data
     return {"version": "template", "stores": {}, "regions": {}, "national_recipients": {}}
 
 
 def _save_stores_json(data: dict) -> None:
-    path = CONFIG_DIR / "stores.json"
+    path = _national_stores_write_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)

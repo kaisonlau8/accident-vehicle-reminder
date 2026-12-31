@@ -17,7 +17,9 @@ data/run_manifest.json
 # Config cache (auto-generated from list.xlsx)
 config/recipients.json
 config/todo_config.json
+config/stores.local.json
 data/heroclaw_notify_rules.json
+data/national_recipients.json
 data/.*.lock
 
 # Browser profile & state
