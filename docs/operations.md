@@ -1,173 +1,114 @@
 # 运维手册
 
-本文档用于日常启动、验证、排查事故车提醒系统。
+本文档用于日常启动、核查与排查 **猛士售后智能管理 · 事故车维修超期提醒系统**（本地端口 `:9000`）。
 
-## 日常启动流程
+## 架构与上游依赖
 
-1. 启动 DMS 登录浏览器。
+本系统**不再内置本地 DMS 浏览器或保活脚本**（旧 `./login.sh`、`keepalive_browser.py` 与前端「模式切换 / 手动触发 / 清理缓存」页面均已下线），全部上游数据由平台核心中台自动托管：
 
-```bash
-./login.sh
-```
+- **DMS 数据同步控制台（`:9003` / `MHERO_DMS_DATA_DIR`）**：每日 `09:50`、`16:50` 自动采集并发布近 30 天事故维修工单 `accident_repair_orders.json`。
+- **猛士联络人（`:9015` / `MHERO_CONTACTS_EXPORT_PATH`）**：提供 110 家标准特约店、6 大售后区域、督导与售后负责人主数据；本系统 `/contacts` 为纯只读视图，任何门店联系人修改均在「猛士联络人」中台完成。
+- **门店与用户分群（`:9016`）**：提供门店映射归一、人/车/店专属档案直链穿透。
+- **HeroClaw 通知控制台（`:9017` / `MHERO_HEROCLAW_URL`）**：统一发送带交互按钮的飞书卡片、附件与飞书待办，并记录发送日志。
 
-2. 在浏览器中手动登录 DMS。
+## 日常启动与健康检查
 
-3. 启动 Web 控制台。
+### 1. 启动 Web 控制台
 
 ```bash
 ./run.sh --console
 ```
 
-4. 打开控制台。
+默认监听 `http://127.0.0.1:9000`（生产环境由进程管理器托管，建议配置 `ACCIDENT_DISABLE_INTERNAL_SCHEDULER=1` 并由独立定时任务 `scripts/cron.py` 统一触发，避免多实例双发）。
 
-```text
-http://127.0.0.1:9000
-```
-
-5. 在仪表盘确认：
-
-- 浏览器会话：在线
-- DMS 保活：已开启
-- 保活倒计时：显示“下次刷新 xx 秒”
-
-## 定时任务
-
-所有触发判断使用北京时间 UTC+8。
-
-| 时间 | 任务 |
-|------|------|
-| 10:00 | 自动爬取 DMS，发送事故车超期告警、门店报表、区域报表 |
-| 17:00 | 自动爬取 DMS，发送门店报表、区域报表、全国报表和 KPI |
-
-Web 控制台的“模式切换”页面可以启动“定时等候模式”。该模式不会立即发送消息，会常驻等待北京时间 10:00 和 17:00。
-
-## 手动任务
-
-| 操作 | 位置 |
-|------|------|
-| 单独爬取 DMS 数据 | 控制台 -> 手动触发 -> 爬取数据 |
-| 导入已有 Excel | 控制台 -> 手动触发 -> 导入已有 Excel |
-| 立即跑测试 | 控制台 -> 模式切换 -> 测试模式 |
-| 立即跑正式 10:00 任务 | 控制台 -> 模式切换 -> 正式模式 10:00 |
-| 立即跑正式 17:00 报表 | 控制台 -> 模式切换 -> 正式模式 17:00 |
-
-## DMS 保活
-
-控制台会自动管理 DMS 保活：
-
-- 共享 Chromium 在跑时自动启动保活；标签被关会尝试重开干净 DMS 地址。
-- 保活每 300 秒短连 CDP，导航到去掉 OAuth `?code=` 的地址，然后断开，避免和爬虫抢连接。
-- 导出锁 / 爬取登记 / 时刻表窗口内跳过刷新。
-- 浏览器崩溃后会按共享 profile 找回或重新拉起；SSO 过期需人工登录（仪表盘显示「需重新登录」）。
-- 只有浏览器进程不存在且拉起失败时，才停止保活。
-
-保活状态与日志：
-
-```text
-$DFMC_DMS_SESSION_HOME/.runtime/keepalive-state.json
-$DFMC_DMS_SESSION_HOME/.runtime/keepalive.log
-```
-
-常用检查：
+### 2. 接口健康检查
 
 ```bash
-cat /Users/i/dms-shared-session/.runtime/keepalive-state.json
-tail -n 30 /Users/i/dms-shared-session/.runtime/keepalive.log
-ps -eo pid=,stat=,command= | rg keepalive_browser.py
+curl -s http://127.0.0.1:9000/healthz
+curl -s http://127.0.0.1:9000/api/status
 ```
 
-## 多爬虫共享浏览器会话
+确认：
+- `/healthz` 返回 `"ok": true` 且 `store_count > 0`；
+- `/api/status` 中 `dms_hub.ready` 为 `true` 且 `snapshot_date` 为当日北京时间。
 
-本插件的维修工单爬虫，可与 `dfmc-dms-crawler` 的投诉爬虫共用 **一个** 浏览器窗口和 **一套** 保活。
+## 自动定时任务
+
+所有触发时刻均以北京时间 `Asia/Shanghai`（UTC+8）为准：
+
+| 时间 | 执行项 |
+|------|--------|
+| **00:00** | 自动同步门店联系人快照与区域缓存 |
+| **09:50** | 上游 DMS 数据同步控制台（`:9003`）自动采集当日上午事故维修工单 |
+| **10:00** | 执行早班任务：生成快照 → 推送三级超期提醒卡片与飞书待办 → 关闭已完工车辆待办 → 推送门店/区域日报 |
+| **16:50** | 上游 DMS 数据同步控制台（`:9003`）自动采集当日下午事故维修工单 |
+| **17:00** | 执行晚班任务：生成并推送门店日报、区域日报、全国汇总日报与 7/10 天完工率 KPI 报表 |
+
+## CLI 运维与安全测试
+
+所有手动补跑或冒烟测试均通过 CLI 执行（前端不提供手动触发按钮）：
 
 ```bash
-export DFMC_DMS_SESSION_HOME="$HOME/dms-shared-session"
-./run.sh --console   # 登录 + 保活
-# 错峰执行 crawl_maintenance_orders / crawl_complaints
+# 使用最新快照仅向单个测试手机号试跑（严禁不带 --test-phone 执行测试）
+./run.sh --test --skip-crawl --test-phone <11位手机号>
+
+# 手动补跑 10:00 早班预警与日报
+./run.sh --morning
+
+# 手动补跑 17:00 晚班全量报表
+./run.sh --evening
 ```
 
-完整说明：
+## 全国收件人运行态管理
 
-- [shared-browser-session.md](shared-browser-session.md)
-- 同级插件文档：`plugins/dfmc-dms-crawler/docs/shared-browser-session.md`
+- 管理入口：`/notifications`（通知管理页，仅 `admin` 可增删改，`readonly_admin` 只读；列表仅展示姓名与匹配状态，不展示手机号）。
+- 存储优先级：`ACCIDENT_NATIONAL_RECIPIENTS_PATH` → `config/stores.local.json`（已 `.gitignore`）→ `config/stores.json`（默认模板）。
+- 生产环境建议配置 `ACCIDENT_NATIONAL_RECIPIENTS_PATH` 指向独立数据目录，确保运维更新全国收件人不会污染代码仓库 `git status`。
 
-未设置 `DFMC_DMS_SESSION_HOME` 时，会话目录仍为本插件下的 `.browser-profile` / `.runtime`。
-
-## 数据检查
-
-爬取完成后，原始 Excel 位于：
+## 数据文件核查
 
 ```text
-output/maintenance_orders_YYYY-MM-DD.xlsx
+data/repair_orders/repair_orders_YYYY-MM-DD.json   # 标准化事故车工单快照
+data/reports/                                      # 门店/区域/全国 Excel 报表
+data/followup/alert_history.json                   # 超期告警历史与飞书待办 task_guid
+data/followup/followup_log.jsonl                   # 发送与待办闭环审计日志（手机号自动脱敏）
+data/heroclaw_notify_rules.json                    # 通知管理自定义规则与变更记录
 ```
 
-导入后的标准快照位于：
+## 常见问题排查
 
-```text
-data/repair_orders/repair_orders_YYYY-MM-DD.json
-```
+### 1. 仪表盘提示工单数据“待更新”或快照日期滞后
 
-报表位于：
+上游数据由 **DMS 数据同步控制台（`:9003`）** 统一采集发布，请按顺序排查：
+1. 检查 `http://127.0.0.1:9003/healthz` 或 DMS 数据同步控制台的最近同步状态与会话登录态；
+2. 确认环境变量 `MHERO_DMS_DATA_DIR` 指向中台数据目录且 `accident_repair_orders.json` 时间戳为当日。
 
-```text
-data/reports/
-```
+### 2. 门店联系人需要增改或发现缺失
 
-## 常见问题
+本系统 `/contacts` 为纯只读视图（所有 `/api/contacts/store` 写请求均返回 `403`）。请前往 **猛士联络人（`:9015` 或 `https://<your-hostname>/contacts/`）** 维护门店督导与售后负责人，本系统会自动热读生效。
 
-### 仪表盘显示 DMS 保活“初始化中”
+### 3. 工单数量或 KPI 与预期不一致
 
-通常表示保活进程启动后没有写出下一次刷新时间。可按顺序检查：
-
-```bash
-cat .runtime/keepalive-state.json
-ps -eo pid=,stat=,command= | rg keepalive_browser.py
-./.venv/bin/python -m py_compile scripts/web_console.py scripts/keepalive_browser.py
-```
-
-如果 `keepalive-state.json` 里只有 `starting` 且没有有效 `nextRefreshAt`，重启 Web 控制台即可让新代码重新接管保活。
-
-### 控制台显示浏览器在线，但 DMS 页面离线
-
-点击仪表盘的“启动登录”。如果浏览器已在运行，控制台会复用当前会话并重新打开 DMS 页面。
-
-### Chrome 打印 GCM 网络错误
-
-类似以下日志来自 Chrome 后台服务，不是业务错误：
-
-```text
-google_apis/gcm/engine/connection_factory_impl.cc ... net error: -2
-```
-
-当前 Web 控制台启动浏览器时会将浏览器标准输出和错误输出重定向到空设备，正常不应再刷屏。
-
-### Excel 导入后数量异常
-
-优先检查 DMS 导出条件：
-
-- 到店日期是否为北京时间今天向前 30 天至今天。
-- 业务类型是否显示为事故维修。
-- 导出的 Excel 是否来自“维修工单”页面。
-
-导入逻辑不会二次判断事故车，默认信任 DMS 已筛选“事故维修”。
-
-### KPI 与预期不一致
-
-当前 KPI 口径：
+核对口径：
+- DMS 数据中台固定筛选“业务类型 = 事故维修”，范围为北京时间近 30 天；
+- “已作废”工单在导入阶段直接排除，不进入在修统计与 KPI 分母；
+- 维修中状态仅包含：待派工、接车、维修中，其余均计为维修完成；
+- 7 天 / 10 天完工率公式：
 
 ```text
 30天内事故工单7天完工率 = 7天内完工事故车辆数 / 全部事故工单数 * 100%
 30天内事故工单10天完工率 = 10天内完工事故车辆数 / 全部事故工单数 * 100%
 ```
 
-工单里不包含作废。维修中状态仅包含：待派工、接车、维修中。其他状态均视为维修完成。
+### 4. 通知未送达或需核查推送记录
+
+- 在 `/notifications` 核对规则开关、三级超期阈值、发送方式（通知 / 待办 / 通知+待办）及全国收件人匹配状态；
+- 在 **HeroClaw 通知控制台（`:9017`）** 查看投递日志与错误详情。
 
 ## 发布前检查
 
-建议在推送前运行：
-
 ```bash
-./.venv/bin/python -m py_compile scripts/*.py
+python3 -m py_compile scripts/*.py
+python3 -m pytest -q tests
 git status --short
 ```
-
