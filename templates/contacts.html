@@ -332,7 +332,8 @@
         }
       }
       closeStoreModal();
-      if (window.AntdFeedback) AntdFeedback.message.success('已保存门店联系人');
+      if (window.MheroFeedback) MheroFeedback.toast('已保存门店联系人', 'success');
+      else if (window.AntdFeedback) AntdFeedback.message.success('已保存门店联系人');
     } catch (err) {
       showErr(err.message || '保存失败');
     }
@@ -505,7 +506,8 @@
       if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
       renderRows(data.items || []);
       closeModal();
-      if (window.AntdFeedback) AntdFeedback.message.success('已保存全国收件人');
+      if (window.MheroFeedback) MheroFeedback.toast('已保存全国收件人', 'success');
+      else if (window.AntdFeedback) AntdFeedback.message.success('已保存全国收件人');
     } catch (err) {
       showErr(err.message || '保存失败');
     }
@@ -524,10 +526,12 @@
       if (!resp.ok || !data.ok) throw new Error(data.error || '删除失败');
       renderRows(data.items || []);
       closeDelModal();
-      if (window.AntdFeedback) AntdFeedback.message.success('已删除全国收件人');
+      if (window.MheroFeedback) MheroFeedback.toast('已删除全国收件人', 'success');
+      else if (window.AntdFeedback) AntdFeedback.message.success('已删除全国收件人');
     } catch (err) {
       closeDelModal();
-      if (window.AntdFeedback) AntdFeedback.message.error(err.message || '删除失败');
+      if (window.MheroFeedback) MheroFeedback.toast(err.message || '删除失败', 'error');
+      else if (window.AntdFeedback) AntdFeedback.message.error(err.message || '删除失败');
     }
   });
 })();

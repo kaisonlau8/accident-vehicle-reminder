@@ -314,7 +314,7 @@
   --ant-control-height-lg: 40px;
   --ant-control-height-mobile: 44px;
 
-  /* ---- z-index 规范：粘性列 1 · 粘性表头 5 · 下拉 40 · 子标题栏 95 · 顶栏 100 · 导航遮罩 1000 · 导航抽屉 1001 · 轻提示 1010 ---- */
+  /* ---- z-index 规范：粘性列 1 · 粘性表头 5 · 下拉 40 · 子标题栏 95 · 顶栏 100 · 导航遮罩 1000 · 导航抽屉 1001 · 弹窗 1100 · 轻提示 1120 ---- */
   --ant-z-sticky-col: 1;
   --ant-z-sticky-header: 5;
   --ant-z-subbar: 95;
@@ -322,7 +322,8 @@
   --ant-z-dropdown: 40;
   --ant-z-nav-mask: 1000;
   --ant-z-nav-drawer: 1001;
-  --ant-z-message: 1010;
+  --ant-z-modal: 1100;
+  --ant-z-message: 1120;
 
   /* ---- 统一页面宽度与顶栏高度规范（BoardUI 全系统对齐） ----
      --ds-header-h 是「顶栏含底部 1px 分割线」的总高：cards.js 写入实测值（含 safe-area），
@@ -2027,6 +2028,13 @@ th :is(.ds-check-inline, .ant-checkbox) {
 .ant-alert-warning .ant-alert-icon { color: var(--ant-warning); }
 .ant-alert-error   { background: var(--ant-error-bg);   border-color: var(--ant-error-border); color: var(--ant-error-text); }
 .ant-alert-error .ant-alert-icon { color: var(--ant-error); }
+/* 一次性操作反馈横幅默认隐藏文档流占位，交由 feedback.js 渲染为 position:fixed 浮层，根治页面滚动跳动 */
+.ant-alert-toast-auto,
+[data-ds-toast-auto],
+#flash-ok:not([data-keep-inline]),
+#flash-err:not([data-keep-inline]) {
+  display: none !important;
+}
 
 /* ==========================================================================
    12. ant-empty（空状态：inbox 图标 + 标题 14 + 说明 13 + 行动按钮）
@@ -2766,49 +2774,78 @@ td.row-action { text-align: right; white-space: nowrap; }
    ========================================================================== */
 .ant-message {
   position: fixed;
-  top: 8px;
-  left: 0;
-  right: 0;
-  z-index: var(--ant-z-message);
+  top: 16px;
+  right: 24px;
+  left: auto;
+  z-index: var(--ant-z-message, 1120);
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(440px, calc(100vw - 32px));
   pointer-events: none;
 }
 .ant-message-notice {
-  padding: 8px;
-  text-align: center;
+  padding: 0;
+  text-align: left;
   animation: antMessageMoveIn var(--ds-motion-mid) var(--ds-motion-ease);
 }
 .ant-message-notice-leave {
   animation: antMessageMoveOut var(--ds-motion-mid) ease-in forwards;
 }
 .ant-message-notice-content {
-  display: inline-block;
-  max-width: min(480px, calc(100vw - 32px));
-  padding: 9px 12px;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 12px 16px;
   background: var(--color-background-primary-default);
   border: 1px solid var(--color-border-button-default);
-  border-radius: var(--radius-2lg);
-  box-shadow: var(--shadow-md);
-  pointer-events: all;
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
   text-align: left;
 }
 .ant-message-custom-content {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  flex: 1;
+  min-width: 0;
   font: var(--type-body);
   color: var(--ant-color-text);
+  line-height: 1.5;
 }
 .ant-message-custom-content .ai,
-.ant-message-custom-content .anticon-spin { font-size: 16px; margin-top: 3px; }
+.ant-message-custom-content .anticon-spin { font-size: 16px; flex: none; margin-top: 3px; }
 .ant-message-success .ai { color: var(--ant-success); }
 .ant-message-error .ai { color: var(--ant-error); }
 .ant-message-warning .ai { color: var(--ant-warning); }
 .ant-message-info .ai,
 .ant-message-loading .anticon-spin { color: var(--ant-primary); }
-.ant-message-text { min-width: 0; }
+.ant-message-text { min-width: 0; overflow-wrap: anywhere; }
+.ant-message-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px -4px -2px 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  transition: background-color var(--ds-motion-fast) ease, color var(--ds-motion-fast) ease;
+}
+.ant-message-close:hover { background: var(--color-background-primary-hover); color: var(--ant-color-text); }
+.ant-message-close .ai { width: 14px; height: 14px; }
+@media (max-width: 768px) {
+  .ant-message { top: 12px; right: 16px; left: 16px; align-items: stretch; max-width: none; }
+  .ant-message-notice-content { width: 100%; max-width: none; }
+}
 @keyframes antMessageMoveIn {
   0% { transform: translateY(-100%); opacity: 0; }
   100% { transform: translateY(0); opacity: 1; }
@@ -2902,7 +2939,7 @@ td.row-action { text-align: right; white-space: nowrap; }
   position: fixed;
   top: 24px;
   right: 24px;
-  z-index: 1050;
+  z-index: var(--ant-z-modal, 1100);
   width: 384px;
   max-width: calc(100vw - 32px);
   pointer-events: none;
@@ -3066,10 +3103,97 @@ button.ant-btn:active:not(:disabled):not([disabled]),
 }
 html.ds-modal-open,
 body.ds-modal-open,
-html:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .drawer-root.is-open, .modal-root.is-open, .mg-modal-backdrop.is-open, .nr-modal-backdrop.is-open, .mc-modal-backdrop:not([hidden]), .nm-modal.is-open, .nm-drawer.is-open, .stc-detail-drawer.is-open),
-body:has(.hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .drawer-root.is-open, .modal-root.is-open, .mg-modal-backdrop.is-open, .nr-modal-backdrop.is-open, .mc-modal-backdrop:not([hidden]), .nm-modal.is-open, .nm-drawer.is-open, .stc-detail-drawer.is-open) {
+html:has(.ds-fb-modal-backdrop.is-open, .hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .drawer-root.is-open, .modal-root.is-open, .mg-modal-backdrop.is-open, .nr-modal-backdrop.is-open, .mc-modal-backdrop:not([hidden]), .nm-modal.is-open, .nm-drawer.is-open, .stc-detail-drawer.is-open),
+body:has(.ds-fb-modal-backdrop.is-open, .hc-modal-mask.is-open, .hc-modal-backdrop.is-open, .ant-modal.is-open, .drawer-root.is-open, .modal-root.is-open, .mg-modal-backdrop.is-open, .nr-modal-backdrop.is-open, .mc-modal-backdrop:not([hidden]), .nm-modal.is-open, .nm-drawer.is-open, .stc-detail-drawer.is-open) {
   overflow: hidden !important;
   overscroll-behavior: none !important;
+}
+/* 统一居中浮层反馈弹窗（MheroFeedback.modal / MheroFeedback.confirm，z-index 1100，内边距 24px，不挤压文档流） */
+.ds-fb-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ant-z-modal, 1100);
+  background: var(--color-overlay, rgba(15, 23, 42, .45));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  opacity: 0;
+  transition: opacity var(--ds-motion-mid) ease;
+}
+.ds-fb-modal-backdrop.is-open { opacity: 1; }
+.ds-fb-modal {
+  width: min(460px, 100%);
+  max-height: 90vh;
+  background: var(--color-background-primary-default);
+  border: 1px solid var(--color-border-button-default);
+  border-radius: var(--radius-2-5xl);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: scale(.96);
+  transition: transform var(--ds-motion-mid) var(--ds-motion-ease);
+}
+.ds-fb-modal-backdrop.is-open .ds-fb-modal { transform: none; }
+.ds-fb-modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--color-separator-border);
+  flex-shrink: 0;
+}
+.ds-fb-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ds-fb-modal-ico {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+}
+.ds-fb-modal-ico .ai { width: 20px; height: 20px; }
+.ds-fb-modal-ico.is-success { color: var(--ant-success); }
+.ds-fb-modal-ico.is-error   { color: var(--ant-error); }
+.ds-fb-modal-ico.is-warning { color: var(--ant-warning); }
+.ds-fb-modal-ico.is-info    { color: var(--ant-primary); }
+.ds-fb-modal-title {
+  margin: 0;
+  font: var(--type-headline);
+  color: var(--color-text-primary);
+  line-height: 1.4;
+}
+.ds-fb-modal-bd {
+  padding: 24px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  font: var(--type-body);
+  color: var(--color-text-primary);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ds-fb-modal-ft {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--color-separator-border);
+  background: var(--color-background-secondary-default);
+  flex-shrink: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-fb-modal-backdrop, .ds-fb-modal { transition: none; }
 }
 .ant-modal-content {
   display: flex;

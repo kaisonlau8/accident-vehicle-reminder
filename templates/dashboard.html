@@ -53,11 +53,6 @@
     <div class="log-box boardui-scroll-viewport" id="log-output">{{ task_status.log_lines | join('\n') }}</div>
     <div class="boardui-scroll-edge" aria-hidden="true"><span></span></div>
   </div>
-  {% if nav_perms.can_view_config %}
-  <p style="margin-top:12px;">
-    <a href="/trigger" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-eye"/></svg>查看详情</a>
-  </p>
-  {% endif %}
 </div>
 {% endif %}
 
@@ -168,15 +163,9 @@
 </div>
 {% endif %}
 
-{% if nav_perms.can_write_global or nav_perms.show_data %}
+{% if nav_perms.show_data %}
 <div style="display:flex; flex-wrap:wrap; gap:8px;">
-  {% if nav_perms.can_write_global %}
-  <a href="/mode" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-control"/></svg>切换模式</a>
-  <a href="/trigger" class="btn btn-outline"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>手动触发任务</a>
-  {% endif %}
-  {% if nav_perms.show_data %}
   <a href="/data" class="btn btn-outline"><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>查看数据</a>
-  {% endif %}
 </div>
 {% endif %}
 {% endblock %}
@@ -214,9 +203,10 @@ function refreshDashboardStatus() {
       }
     }
   }).catch(function () {
-    if (!statusErrorShown && window.AntdFeedback) {
+    if (!statusErrorShown) {
       statusErrorShown = true;
-      AntdFeedback.message.error('系统状态加载失败');
+      if (window.MheroFeedback) MheroFeedback.toast('系统状态加载失败', 'error');
+      else if (window.AntdFeedback) AntdFeedback.message.error('系统状态加载失败');
     }
   });
 }

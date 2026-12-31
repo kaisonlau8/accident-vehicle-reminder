@@ -31,6 +31,26 @@ def _card_url_buttons(card: dict[str, Any]) -> list[tuple[str, str]]:
     return found
 
 
+def _card_button_details(card: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for elem in card.get("elements") or []:
+        if isinstance(elem, dict) and elem.get("tag") == "action":
+            for act in elem.get("actions") or []:
+                if isinstance(act, dict) and act.get("tag") == "button":
+                    out.append(act)
+    return out
+
+
+def _card_notes(card: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for elem in card.get("elements") or []:
+        if isinstance(elem, dict) and elem.get("tag") == "note":
+            for sub in elem.get("elements") or []:
+                if isinstance(sub, dict) and sub.get("content"):
+                    parts.append(str(sub["content"]))
+    return " ".join(parts)
+
+
 class _FakeResp:
     def __init__(self, payload: dict[str, Any], status: int = 200) -> None:
         self.status = status
@@ -53,43 +73,43 @@ def test_accident_action_link_defaults_and_env_overrides(monkeypatch: pytest.Mon
 
     assert fc.accident_action_link() == (
         "https://sso-after-sales.m-hero.com/accident/data",
-        "查看事故车工单",
+        "查看在修数据",
     )
-    assert fc.accident_action_link("overdue_days") == (
-        "https://sso-after-sales.m-hero.com/accident/data",
-        "查看事故车工单",
+    assert fc.accident_action_link("overdue_days", store_code="S01") == (
+        "https://sso-after-sales.m-hero.com/accident/stores/S01",
+        "查看本店事故车",
     )
-    assert fc.accident_action_link("store_daily_summary") == (
-        "https://sso-after-sales.m-hero.com/accident/data",
-        "查看事故车工单",
+    assert fc.accident_action_link("store_daily_summary", store_code="S01") == (
+        "https://sso-after-sales.m-hero.com/accident/stores/S01",
+        "查看本店事故车",
     )
     assert fc.accident_action_link("report_ready") == (
         "https://sso-after-sales.m-hero.com/accident/reports",
-        "下载事故车报表",
+        "报表下载",
     )
     assert fc.accident_action_link("region_national_report") == (
         "https://sso-after-sales.m-hero.com/accident/reports",
-        "下载事故车报表",
+        "报表下载",
     )
 
     monkeypatch.setenv("MHERO_PUBLIC_BASE_URL", "https://staging.example.test/")
-    assert fc.accident_action_link("overdue_days") == (
-        "https://staging.example.test/accident/data",
-        "查看事故车工单",
+    assert fc.accident_action_link("overdue_days", store_code="S01") == (
+        "https://staging.example.test/accident/stores/S01",
+        "查看本店事故车",
     )
     assert fc.accident_action_link("report_ready") == (
         "https://staging.example.test/accident/reports",
-        "下载事故车报表",
+        "报表下载",
     )
 
     monkeypatch.setenv("ACCIDENT_PUBLIC_BASE_URL", "https://custom.example.test/accident")
     assert fc.accident_action_link("overdue_days") == (
         "https://custom.example.test/accident/data",
-        "查看事故车工单",
+        "查看在修数据",
     )
     assert fc.accident_action_link("report_ready") == (
         "https://custom.example.test/accident/reports",
-        "下载事故车报表",
+        "报表下载",
     )
 
 
@@ -100,6 +120,7 @@ def test_all_accident_card_builders_embed_precise_action_buttons(monkeypatch: py
 
     c_alert = fc.build_alert_card(
         {
+            "store_code": "S01",
             "store_name": "武汉示例中心",
             "vehicle_model": "猛士917",
             "entry_date": "2026-12-18",
@@ -110,31 +131,60 @@ def test_all_accident_card_builders_embed_precise_action_buttons(monkeypatch: py
         }
     )
     assert _card_url_buttons(c_alert) == [
-        ("查看事故车工单", "https://sso-after-sales.m-hero.com/accident/data")
+        ("查看本店事故车", "https://sso-after-sales.m-hero.com/accident/stores/S01"),
+        ("前往仪表盘", "https://sso-after-sales.m-hero.com/accident/"),
+    ]
+    alert_btns = _card_button_details(c_alert)
+    assert [b["type"] for b in alert_btns] == ["primary", "default"]
+    assert all("multi_url" in b and b["multi_url"]["pc_url"] == b["url"] for b in alert_btns)
+    assert "猛士售后智能管理" in _card_notes(c_alert)
+
+    # 无 store_code 时优雅回退到 /accident/data
+    c_alert_no_code = fc.build_alert_card(
+        {
+            "store_name": "武汉示例中心",
+            "vehicle_model": "猛士917",
+            "entry_date": "2026-12-18",
+            "days_in_shop": 11,
+            "vin": "TESTVIN0000123456",
+            "current_stage": "钣金喷漆中",
+            "level": {"label": "10天超期", "color": "orange", "icon": "🚨"},
+        }
+    )
+    assert _card_url_buttons(c_alert_no_code) == [
+        ("查看本店事故车", "https://sso-after-sales.m-hero.com/accident/data"),
+        ("前往仪表盘", "https://sso-after-sales.m-hero.com/accident/"),
     ]
 
     c_store = fc.build_store_report_card(
         "武汉示例中心",
-        {"count_7d": 1, "count_10d": 1, "count_14d": 0, "total": 4, "snapshot_date": "2026-12-30"},
+        {"store_code": "S01", "count_7d": 1, "count_10d": 1, "count_14d": 0, "total": 4, "snapshot_date": "2026-12-30"},
     )
     assert _card_url_buttons(c_store) == [
-        ("查看事故车工单", "https://sso-after-sales.m-hero.com/accident/data")
+        ("查看本店事故车", "https://sso-after-sales.m-hero.com/accident/stores/S01"),
+        ("前往仪表盘", "https://sso-after-sales.m-hero.com/accident/"),
     ]
+    assert "猛士售后智能管理" in _card_notes(c_store)
 
     c_region = fc.build_region_report_card(
         "华中区",
         {"store_count": 3, "total_vehicles": 8, "count_7d": 2, "count_10d": 1, "count_14d": 0, "snapshot_date": "2026-12-30"},
     )
     assert _card_url_buttons(c_region) == [
-        ("下载事故车报表", "https://sso-after-sales.m-hero.com/accident/reports")
+        ("查看在修数据", "https://sso-after-sales.m-hero.com/accident/data"),
+        ("报表下载", "https://sso-after-sales.m-hero.com/accident/reports"),
     ]
+    assert [b["type"] for b in _card_button_details(c_region)] == ["primary", "default"]
+    assert "猛士售后智能管理" in _card_notes(c_region)
 
     c_nat = fc.build_national_summary_card(
         {"total_vehicles": 20, "count_7d": 5, "count_10d": 3, "count_14d": 1, "regions": [], "snapshot_date": "2026-12-30"}
     )
     assert _card_url_buttons(c_nat) == [
-        ("下载事故车报表", "https://sso-after-sales.m-hero.com/accident/reports")
+        ("查看在修数据", "https://sso-after-sales.m-hero.com/accident/data"),
+        ("报表下载", "https://sso-after-sales.m-hero.com/accident/reports"),
     ]
+    assert "猛士售后智能管理" in _card_notes(c_nat)
 
 
 def test_accident_heroclaw_dispatches_carry_action_url_and_label(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -199,17 +249,22 @@ def test_accident_heroclaw_dispatches_carry_action_url_and_label(tmp_path: Path,
     r1_notify = [p for p in sent_payloads if p["channel"] == "notify" and p["sub_type"] == "interactive"]
     r1_todo = [p for p in sent_payloads if p["channel"] == "todo"]
     assert len(r1_notify) == 1
-    assert r1_notify[0]["action_url"] == "https://portal.example.test/accident/data"
-    assert r1_notify[0]["action_label"] == "查看事故车工单"
+    assert r1_notify[0]["action_url"] == "https://portal.example.test/accident/stores/S01"
+    assert r1_notify[0]["action_label"] == "查看本店事故车"
+    assert r1_notify[0]["buttons"] == [
+        {"label": "查看本店事故车", "url": "https://portal.example.test/accident/stores/S01", "type": "primary"},
+        {"label": "前往仪表盘", "url": "https://portal.example.test/accident/", "type": "default"},
+    ]
     assert _card_url_buttons(r1_notify[0]["card"]) == [
-        ("查看事故车工单", "https://portal.example.test/accident/data")
+        ("查看本店事故车", "https://portal.example.test/accident/stores/S01"),
+        ("前往仪表盘", "https://portal.example.test/accident/"),
     ]
     assert len(r1_todo) == 1
-    assert r1_todo[0]["action_url"] == "https://portal.example.test/accident/data"
-    assert r1_todo[0]["action_label"] == "查看事故车工单"
-    assert r1_todo[0]["todo"]["origin_url"] == "https://portal.example.test/accident/data"
-    assert r1_todo[0]["todo"]["origin_title"] == "查看事故车工单"
-    assert "查看事故车工单：https://portal.example.test/accident/data" in r1_todo[0]["todo"]["description"]
+    assert r1_todo[0]["action_url"] == "https://portal.example.test/accident/stores/S01"
+    assert r1_todo[0]["action_label"] == "查看本店事故车"
+    assert r1_todo[0]["todo"]["origin_url"] == "https://portal.example.test/accident/stores/S01"
+    assert r1_todo[0]["todo"]["origin_title"] == "查看本店事故车"
+    assert "查看本店事故车：https://portal.example.test/accident/stores/S01" in r1_todo[0]["todo"]["description"]
 
     # 2) Rule 3 门店日报 + Rule 4 区域日报 + Rule 5 全国日报
     sent_payloads.clear()
@@ -266,24 +321,39 @@ def test_accident_heroclaw_dispatches_carry_action_url_and_label(tmp_path: Path,
     region_cards = [p for p in sent_payloads if p["sub_type"] == "interactive" and p["open_id"] == "ou_sup_1"]
     nat_cards = [p for p in sent_payloads if p["sub_type"] == "interactive" and p["open_id"] == "ou_nat_1"]
     assert len(store_cards) == 1
-    assert store_cards[0]["action_url"] == "https://portal.example.test/accident/data"
-    assert store_cards[0]["action_label"] == "查看事故车工单"
+    assert store_cards[0]["action_url"] == "https://portal.example.test/accident/stores/S01"
+    assert store_cards[0]["action_label"] == "查看本店事故车"
+    assert store_cards[0]["buttons"] == [
+        {"label": "查看本店事故车", "url": "https://portal.example.test/accident/stores/S01", "type": "primary"},
+        {"label": "前往仪表盘", "url": "https://portal.example.test/accident/", "type": "default"},
+    ]
     assert _card_url_buttons(store_cards[0]["card"]) == [
-        ("查看事故车工单", "https://portal.example.test/accident/data")
+        ("查看本店事故车", "https://portal.example.test/accident/stores/S01"),
+        ("前往仪表盘", "https://portal.example.test/accident/"),
     ]
 
     assert len(region_cards) == 1
     assert region_cards[0]["action_url"] == "https://portal.example.test/accident/reports"
-    assert region_cards[0]["action_label"] == "下载事故车报表"
+    assert region_cards[0]["action_label"] == "报表下载"
+    assert region_cards[0]["buttons"] == [
+        {"label": "查看在修数据", "url": "https://portal.example.test/accident/data", "type": "primary"},
+        {"label": "报表下载", "url": "https://portal.example.test/accident/reports", "type": "default"},
+    ]
     assert _card_url_buttons(region_cards[0]["card"]) == [
-        ("下载事故车报表", "https://portal.example.test/accident/reports")
+        ("查看在修数据", "https://portal.example.test/accident/data"),
+        ("报表下载", "https://portal.example.test/accident/reports"),
     ]
 
     assert len(nat_cards) == 1
     assert nat_cards[0]["action_url"] == "https://portal.example.test/accident/reports"
-    assert nat_cards[0]["action_label"] == "下载事故车报表"
+    assert nat_cards[0]["action_label"] == "报表下载"
+    assert nat_cards[0]["buttons"] == [
+        {"label": "查看在修数据", "url": "https://portal.example.test/accident/data", "type": "primary"},
+        {"label": "报表下载", "url": "https://portal.example.test/accident/reports", "type": "default"},
+    ]
     assert _card_url_buttons(nat_cards[0]["card"]) == [
-        ("下载事故车报表", "https://portal.example.test/accident/reports")
+        ("查看在修数据", "https://portal.example.test/accident/data"),
+        ("报表下载", "https://portal.example.test/accident/reports"),
     ]
 
     report_todos = [p for p in sent_payloads if p["channel"] == "todo"]
@@ -291,12 +361,12 @@ def test_accident_heroclaw_dispatches_carry_action_url_and_label(tmp_path: Path,
     store_todo = next(p for p in report_todos if p["open_id"] == "ou_mgr_1")
     reg_todo = next(p for p in report_todos if p["open_id"] == "ou_sup_1")
     nat_todo = next(p for p in report_todos if p["open_id"] == "ou_nat_1")
-    assert store_todo["todo"]["origin_url"] == "https://portal.example.test/accident/data"
-    assert store_todo["todo"]["origin_title"] == "查看事故车工单"
+    assert store_todo["todo"]["origin_url"] == "https://portal.example.test/accident/stores/S01"
+    assert store_todo["todo"]["origin_title"] == "查看本店事故车"
     assert reg_todo["todo"]["origin_url"] == "https://portal.example.test/accident/reports"
-    assert reg_todo["todo"]["origin_title"] == "下载事故车报表"
+    assert reg_todo["todo"]["origin_title"] == "报表下载"
     assert nat_todo["todo"]["origin_url"] == "https://portal.example.test/accident/reports"
-    assert nat_todo["todo"]["origin_title"] == "下载事故车报表"
+    assert nat_todo["todo"]["origin_title"] == "报表下载"
 
     # 3) 通知管理测试发送（/api/notifications/test）亦附精准链接与按钮
     sent_payloads.clear()
@@ -357,7 +427,7 @@ def test_accident_direct_feishu_todo_and_text_rules_embed_links(tmp_path: Path, 
     )
 
     sent_texts: list[tuple[str, str]] = []
-    monkeypatch.setattr(md, "send_text_message", lambda oid, txt: sent_texts.append((oid, txt)) or {"message_id": "om_txt"})
+    monkeypatch.setattr(md, "send_text_message", lambda oid, txt, **kw: sent_texts.append((oid, txt)) or {"message_id": "om_txt"})
 
     task_posts: list[dict[str, Any]] = []
 
@@ -388,17 +458,17 @@ def test_accident_direct_feishu_todo_and_text_rules_embed_links(tmp_path: Path, 
     )
 
     assert len(sent_texts) == 1
-    assert "查看事故车工单：https://direct.example.test/accident/data" in sent_texts[0][1]
+    assert "查看本店事故车：https://direct.example.test/accident/stores/S01" in sent_texts[0][1]
     assert len(task_posts) == 1
     assert task_posts[0]["origin"]["href"] == {
-        "title": "查看事故车工单",
-        "url": "https://direct.example.test/accident/data",
+        "title": "查看本店事故车",
+        "url": "https://direct.example.test/accident/stores/S01",
     }
-    assert "查看事故车工单：https://direct.example.test/accident/data" in task_posts[0]["description"]
+    assert "查看本店事故车：https://direct.example.test/accident/stores/S01" in task_posts[0]["description"]
 
     # 报表汇总 Todo（直连 Feishu Task v2）指向 /accident/reports
     monkeypatch.setattr(md, "NOTIFY_RULES_PATH", tmp_path / "no_report_rules.json")
-    monkeypatch.setattr(md, "send_card_message", lambda oid, card: {"message_id": "om_card"})
+    monkeypatch.setattr(md, "send_card_message", lambda oid, card, **kw: {"message_id": "om_card"})
     md.dispatch_national_report(
         {
             "snapshot_date": "2026-12-30",
@@ -414,8 +484,8 @@ def test_accident_direct_feishu_todo_and_text_rules_embed_links(tmp_path: Path, 
     )
     assert len(task_posts) == 2
     assert task_posts[1]["origin"]["href"] == {
-        "title": "下载事故车报表",
+        "title": "报表下载",
         "url": "https://direct.example.test/accident/reports",
     }
-    assert "下载事故车报表：https://direct.example.test/accident/reports" in task_posts[1]["description"]
+    assert "报表下载：https://direct.example.test/accident/reports" in task_posts[1]["description"]
 

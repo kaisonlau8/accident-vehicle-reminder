@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feishu_client import (
     accident_action_link,
+    accident_card_buttons,
     ensure_text_action_link,
     heroclaw_context,
     resolve_phone_to_open_id,
@@ -518,6 +519,8 @@ def dispatch_alerts(
         summary: str,
         description: str,
         due_date: str,
+        link_url: str = "",
+        link_label: str = "",
     ) -> tuple[str, str, str]:
         nonlocal history_dirty, todo_created, todo_updated, todo_skipped, todo_failed, todo_permission_denied, permission_blocked
         if client is None:
@@ -526,6 +529,9 @@ def dispatch_alerts(
         if permission_blocked:
             todo_permission_denied += 1
             return "", "permission_denied", ""
+
+        eff_link_url = str(link_url or action_url).strip() or action_url
+        eff_link_label = str(link_label or action_label).strip() or action_label
 
         entry = history.get(vin)
         if not isinstance(entry, dict):
@@ -547,7 +553,7 @@ def dispatch_alerts(
         dedup_key = f"rule1:{vin}:{open_id}" if role == "store" else f"rule1:supervisor:{vin}:{open_id}"
 
         try:
-            todo_desc = ensure_text_action_link(description, action_url, action_label)
+            todo_desc = ensure_text_action_link(description, eff_link_url, eff_link_label)
             todo_res = client.upsert_todo(
                 existing_task_guid=existing_guid,
                 summary=summary,
@@ -555,13 +561,13 @@ def dispatch_alerts(
                 description=todo_desc,
                 due_at=due_date,
                 origin_name=_TODO_ORIGIN_NAME,
-                origin_url=action_url,
+                origin_url=eff_link_url,
                 system=_TODO_SYSTEM_NAME,
                 dedup_key=dedup_key,
                 **_todo_extra_link_kwargs(
                     client.upsert_todo,
-                    action_url=action_url,
-                    action_label=action_label,
+                    action_url=eff_link_url,
+                    action_label=eff_link_label,
                     event_type="overdue_days",
                 ),
             )
@@ -601,7 +607,11 @@ def dispatch_alerts(
             active_vins.add(vin)
             desired_open_ids_by_vin.setdefault(vin, set())
         targets = _targets(alert.get("recipient_phones", []))
-        card = build_alert_card(alert, action_url=action_url, action_label=action_label)
+        alert_store_code = str(alert.get("store_code") or "").strip().upper()
+        alert_buttons = accident_card_buttons("overdue_days", store_code=alert_store_code)
+        alert_url = alert_buttons[0]["url"] if alert_buttons else action_url
+        alert_label = alert_buttons[0]["label"] if alert_buttons else action_label
+        card = build_alert_card(alert, buttons=alert_buttons)
         text_msg = ""
         use_text_msg = False
         summary_store, desc_store, due_date = _build_rule1_todo_fields(alert, snapshot_date or "", role="store")
@@ -644,15 +654,14 @@ def dispatch_alerts(
             if custom_rule.get("msg_format") == "text":
                 use_text_msg = True
                 raw_text = f"{r_title}\n{r_body}".strip() if r_title else r_body
-                text_msg = ensure_text_action_link(raw_text, action_url, action_label)
+                text_msg = ensure_text_action_link(raw_text, alert_url, alert_label)
             elif r_title and r_body and build_simple_feishu_card is not None:
                 card = build_simple_feishu_card(
                     r_title,
                     r_body,
                     template="orange",
-                    footer="事故车提醒 · HeroClaw",
-                    button_text=action_label,
-                    button_url=action_url,
+                    footer="猛士售后智能管理 · HeroClaw",
+                    buttons=alert_buttons,
                 )
             r_todo = render_template_text(custom_rule.get("todo_summary_template", ""), ctx, system_id="accident")
             if r_todo:
@@ -684,17 +693,22 @@ def dispatch_alerts(
                 scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
                 rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
                 event_type="overdue_days",
-                action_url=action_url,
-                action_label=action_label,
+                action_url=alert_url,
+                action_label=alert_label,
+                buttons=alert_buttons,
                 recipient_name=r_name,
                 recipient_role=t_role,
                 region=alert.get("region") or "",
-                store_code=alert.get("store_code") or "",
+                store_code=alert_store_code,
                 store_name=alert.get("store_name") or "",
                 biz_key=vin,
             ):
                 if send_im_notify:
-                    result = send_text_message(open_id, text_msg) if use_text_msg else send_card_message(open_id, card)
+                    result = (
+                        send_text_message(open_id, text_msg)
+                        if use_text_msg
+                        else send_card_message(open_id, card)
+                    )
                     success = result is not None
                 else:
                     success = True
@@ -720,6 +734,8 @@ def dispatch_alerts(
                             summary=summary_store,
                             description=desc_store,
                             due_date=due_date,
+                            link_url=alert_url,
+                            link_label=alert_label,
                         )
                     elif not should_todo_target:
                         todo_action = "disabled_by_config"
@@ -772,12 +788,13 @@ def dispatch_alerts(
                         scene=(custom_rule["name"] if custom_rule else "事故车进店超期跟进提醒"),
                         rule_id=(custom_rule["id"] if custom_rule else "accident_overdue_alert"),
                         event_type="overdue_days",
-                        action_url=action_url,
-                        action_label=action_label,
+                        action_url=alert_url,
+                        action_label=alert_label,
+                        buttons=alert_buttons,
                         recipient_name=sup_name,
                         recipient_role="supervisor",
                         region=alert.get("region") or "",
-                        store_code=alert.get("store_code") or "",
+                        store_code=alert_store_code,
                         store_name=alert.get("store_name") or "",
                         biz_key=vin,
                     ):
@@ -789,6 +806,8 @@ def dispatch_alerts(
                             summary=summary_sup,
                             description=desc_sup,
                             due_date=sup_due_date,
+                            link_url=alert_url,
+                            link_label=alert_label,
                         )
                     sup_log = {
                         "ts": beijing_strftime("%Y-%m-%dT%H:%M:%S+08:00"),
@@ -982,12 +1001,14 @@ def dispatch_store_reports(
             "在修台数": report.get("total", 0),
             "超期台数": overdue_cnt,
         }
-        action_url, action_label = accident_action_link("store_daily_summary")
+        store_buttons = accident_card_buttons("store_daily_summary", store_code=store_code)
+        action_url = store_buttons[0]["url"]
+        action_label = store_buttons[0]["label"]
         card = build_store_report_card(
             report["store_name"],
             report,
-            action_url=action_url,
-            action_label=action_label,
+            store_code=store_code,
+            buttons=store_buttons,
         )
         use_text = False
         text_msg = ""
@@ -1020,6 +1041,7 @@ def dispatch_store_reports(
                 event_type="store_daily_summary",
                 action_url=action_url,
                 action_label=action_label,
+                buttons=store_buttons,
                 recipient_name=r_name,
                 recipient_role=("national" if t_role == "custom" else t_role),
                 region=report.get("region") or "",
@@ -1028,7 +1050,11 @@ def dispatch_store_reports(
                 biz_key=f"store-daily:{store_code}:{report.get('snapshot_date', '')}",
             ):
                 if do_notify:
-                    result1 = send_text_message(open_id, text_msg) if use_text else send_card_message(open_id, card)
+                    result1 = (
+                        send_text_message(open_id, text_msg)
+                        if use_text
+                        else send_card_message(open_id, card)
+                    )
                     result2 = send_file_message(open_id, excel_path) if excel_path else None
                     sent = result1 is not None
                 else:
@@ -1122,12 +1148,12 @@ def dispatch_region_reports(
             "在修台数": report.get("total_vehicles", 0),
             "超期台数": overdue_cnt,
         }
+        region_buttons = accident_card_buttons("region_national_report")
         action_url, action_label = accident_action_link("region_national_report")
         card = build_region_report_card(
             region_name,
             report,
-            action_url=action_url,
-            action_label=action_label,
+            buttons=region_buttons,
         )
         use_text = False
         text_msg = ""
@@ -1160,13 +1186,18 @@ def dispatch_region_reports(
                 event_type="region_national_report",
                 action_url=action_url,
                 action_label=action_label,
+                buttons=region_buttons,
                 recipient_name=r_name,
                 recipient_role=("national" if t_role == "custom" else t_role),
                 region=region_name,
                 biz_key=f"region-daily:{region_name}:{report.get('snapshot_date', '')}",
             ):
                 if do_notify:
-                    result1 = send_text_message(open_id, text_msg) if use_text else send_card_message(open_id, card)
+                    result1 = (
+                        send_text_message(open_id, text_msg)
+                        if use_text
+                        else send_card_message(open_id, card)
+                    )
                     result2 = send_file_message(open_id, excel_path) if excel_path else None
                     sent = result1 is not None
                 else:
@@ -1255,11 +1286,11 @@ def dispatch_national_report(
         "在修台数": national_data.get("total_vehicles", 0),
         "超期台数": overdue_cnt,
     }
+    nat_buttons = accident_card_buttons("report_ready")
     action_url, action_label = accident_action_link("report_ready")
     card = build_national_summary_card(
         national_data,
-        action_url=action_url,
-        action_label=action_label,
+        buttons=nat_buttons,
     )
     use_text = False
     text_msg = ""
@@ -1291,13 +1322,18 @@ def dispatch_national_report(
             event_type="report_ready",
             action_url=action_url,
             action_label=action_label,
+            buttons=nat_buttons,
             recipient_name=r_name,
             recipient_role=("national" if t_role == "custom" else t_role),
             region="全国",
             biz_key=f"national-daily:{national_data.get('snapshot_date', '')}",
         ):
             if do_notify:
-                result1 = send_text_message(open_id, text_msg) if use_text else send_card_message(open_id, card)
+                result1 = (
+                    send_text_message(open_id, text_msg)
+                    if use_text
+                    else send_card_message(open_id, card)
+                )
                 result2 = send_file_message(open_id, excel_path) if excel_path else None
                 sent = result1 is not None
             else:

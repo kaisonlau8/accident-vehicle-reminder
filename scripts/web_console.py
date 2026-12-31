@@ -1,6 +1,6 @@
 """Web 控制台 — 事故车提醒系统管理界面（端口 9000）。
 
-从 DMS 数据同步控制台读取事故维修工单数据，提供仪表盘、模式切换、规则管理、手动触发、数据/报表/联系人查看。
+从 DMS 数据同步控制台读取事故维修工单数据，提供仪表盘、通知管理、数据/报表/联系人查看。
 """
 
 from __future__ import annotations
@@ -135,15 +135,6 @@ def _init_auth(target_app: Flask, auth_overrides: dict | None = None):
             "/api/notifications/*",
             "/api/todo-settings",
             "/api/accident/thresholds",
-            "/clear-cache",
-            "/api/clear-cache",
-            "/mode",
-            "/trigger",
-            "/api/run-*",
-            "/api/crawl",
-            "/api/start-scheduler",
-            "/api/stop-scheduler",
-            "/api/import-xlsx",
             "/api/contacts/national",
             "/api/contacts/national/*",
             "/contacts/national/*",
@@ -337,7 +328,7 @@ def _nav_permissions() -> dict[str, bool]:
         "show_reports": role in ("admin", "readonly_admin", "supervisor", "store"),
         "show_contacts": role in ("admin", "readonly_admin", "supervisor"),
         "show_notifications": role in ("admin", "readonly_admin"),
-        "show_clear_cache": role in ("admin", "readonly_admin"),
+        "show_clear_cache": False,
     }
 
 
@@ -385,7 +376,12 @@ def _ds_asset(name: str) -> str:
     return _ds_cache[name]
 
 
-for _key, _file in (("ds_css", "antd-lite.css"), ("ds_cards", "cards.js"), ("ds_sprite", "sprite.svg")):
+for _key, _file in (
+    ("ds_css", "antd-lite.css"),
+    ("ds_cards", "cards.js"),
+    ("ds_feedback", "feedback.js"),
+    ("ds_sprite", "sprite.svg"),
+):
     app.jinja_env.globals[_key] = lambda name=_file: _ds_asset(name)
 
 
@@ -1167,62 +1163,6 @@ def dashboard():
     )
 
 
-@app.route("/mode", methods=["GET", "POST"])
-def mode_page():
-    if request.method == "POST":
-        denied = _require_admin_guard(as_json=False)
-        if denied is not None:
-            return denied
-        action = request.form.get("action")
-
-        if action == "test":
-            test_phone = request.form.get("test_phone", _DEFAULT_TEST_PHONE)
-            skip_crawl = request.form.get("skip_crawl") == "on"
-            success = _run_in_thread(
-                _run_test_mode,
-                "测试模式",
-                kwargs={"test_phone": test_phone, "skip_crawl": skip_crawl},
-            )
-            if success:
-                scheduler_state["mode"] = "test"
-            return redirect(url_for("dashboard"))
-
-        if action == "morning":
-            skip_crawl = request.form.get("skip_crawl") == "on"
-            _run_in_thread(_run_morning, "10:00任务（正式）", kwargs={"skip_crawl": skip_crawl})
-            return redirect(url_for("dashboard"))
-
-        if action == "evening":
-            skip_crawl = request.form.get("skip_crawl") == "on"
-            _run_in_thread(_run_evening, "17:00报表（正式）", kwargs={"skip_crawl": skip_crawl})
-            return redirect(url_for("dashboard"))
-
-        if action == "scheduled":
-            skip_crawl = request.form.get("skip_crawl") == "on"
-            if scheduler_state["mode"] == "scheduled":
-                _stop_scheduler()
-            _start_accident_scheduler(skip_crawl=skip_crawl)
-            return redirect(url_for("dashboard"))
-
-        if action == "stop":
-            if scheduler_state["mode"] == "scheduled":
-                _stop_scheduler()
-            else:
-                scheduler_state["mode"] = "idle"
-                scheduler_state["skip_crawl"] = False
-            _set_accident_scheduler_enabled(False, skip_crawl=False)
-            return redirect(url_for("dashboard"))
-
-    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可查看运行模式")
-    if denied is not None:
-        return denied
-    return render_template(
-        "mode.html",
-        mode=scheduler_state["mode"],
-        skip_crawl=scheduler_state.get("skip_crawl", False),
-    )
-
-
 @app.route("/healthz")
 def healthz():
     stores_config = load_stores_config()
@@ -1381,24 +1321,6 @@ def rules_edit(rule_id):
         )
 
     return redirect("/notifications", code=303)
-
-
-@app.route("/trigger")
-def trigger_page():
-    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可访问手动触发页面")
-    if denied is not None:
-        return denied
-    xlsx_files = []
-    if OUTPUT_DIR.exists():
-        for f in sorted(OUTPUT_DIR.glob("maintenance_orders_*.xlsx"), reverse=True):
-            xlsx_files.append(
-                {
-                    "name": f.name,
-                    "size_kb": round(f.stat().st_size / 1024, 1),
-                    "modified": datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
-                }
-            )
-    return render_template("trigger.html", task_status=task_status, xlsx_files=xlsx_files)
 
 
 @app.route("/data")
@@ -2126,14 +2048,6 @@ def store_detail_page(store_code: str):
     )
 
 
-@app.route("/clear-cache")
-def clear_cache_page():
-    denied = _require_roles(("admin", "readonly_admin"), as_json=False, message="仅管理员可访问清理缓存页面")
-    if denied is not None:
-        return denied
-    return render_template("clear_cache.html")
-
-
 @app.route("/api/contacts/national", methods=["GET", "POST"])
 def api_contacts_national():
     if request.method == "GET":
@@ -2236,54 +2150,6 @@ def api_status():
     )
 
 
-@app.route("/api/run-test", methods=["POST"])
-def api_run_test():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    test_phone = request.json.get("test_phone", _DEFAULT_TEST_PHONE) if request.json else _DEFAULT_TEST_PHONE
-    skip_crawl = request.json.get("skip_crawl", False) if request.json else False
-
-    success = _run_in_thread(
-        _run_test_mode,
-        "测试模式",
-        kwargs={"test_phone": test_phone, "skip_crawl": skip_crawl},
-    )
-    if success:
-        scheduler_state["mode"] = "test"
-    return jsonify({"started": success})
-
-
-@app.route("/api/run-morning", methods=["POST"])
-def api_run_morning():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    skip_crawl = request.json.get("skip_crawl", False) if request.json else False
-    success = _run_in_thread(_run_morning, "10:00任务", kwargs={"skip_crawl": skip_crawl})
-    return jsonify({"started": success})
-
-
-@app.route("/api/run-evening", methods=["POST"])
-def api_run_evening():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    skip_crawl = request.json.get("skip_crawl", False) if request.json else False
-    success = _run_in_thread(_run_evening, "17:00报表", kwargs={"skip_crawl": skip_crawl})
-    return jsonify({"started": success})
-
-
-@app.route("/api/crawl", methods=["POST"])
-def api_crawl():
-    """请求数据中台更新最新维修工单并生成本地快照。"""
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    success = _run_in_thread(_crawl_only, "更新维修工单数据")
-    return jsonify({"started": success})
-
-
 ACCIDENT_SCHEDULER_FLAG = RUNTIME_DIR / "accident-scheduler-enabled.json"
 
 
@@ -2332,104 +2198,6 @@ def _start_accident_scheduler(skip_crawl: bool = False) -> bool:
         t.start()
     _set_accident_scheduler_enabled(True, skip_crawl=skip_crawl)
     return True
-
-
-@app.route("/api/start-scheduler", methods=["POST"])
-def api_start_scheduler():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    if scheduler_state["mode"] == "scheduled":
-        return jsonify({"error": "定时等候已在运行", "skip_crawl": bool(scheduler_state.get("skip_crawl", False))})
-    skip_crawl = bool(request.json.get("skip_crawl", False)) if request.json else False
-    _start_accident_scheduler(skip_crawl=skip_crawl)
-    return jsonify({"started": True, "skip_crawl": skip_crawl})
-
-
-@app.route("/api/stop-scheduler", methods=["POST"])
-def api_stop_scheduler():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    _stop_scheduler()
-    _set_accident_scheduler_enabled(False, skip_crawl=False)
-    return jsonify({"stopped": True})
-
-
-@app.route("/api/import-xlsx", methods=["POST"])
-def api_import_xlsx():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    filename = request.json.get("filename", "") if request.json else ""
-    if not filename:
-        return jsonify({"error": "请选择要导入的文件"}), 400
-    xlsx_path = OUTPUT_DIR / filename
-    if not xlsx_path.exists():
-        return jsonify({"error": "文件不存在"}), 404
-    success = _run_in_thread(_import_only, "导入Excel", args=(str(xlsx_path),))
-    return jsonify({"started": success})
-
-
-@app.route("/api/clear-cache", methods=["POST"])
-def api_clear_cache():
-    denied = _require_admin_guard(as_json=True)
-    if denied is not None:
-        return denied
-    targets = request.json.get("targets", []) if request.json else []
-    if not targets:
-        return jsonify({"error": "未指定清除项"}), 400
-
-    cleared = []
-    for t in targets:
-        if t == "alert_history":
-            if ALERT_HISTORY_PATH.exists():
-                ALERT_HISTORY_PATH.unlink()
-                cleared.append("告警提醒历史")
-        elif t == "followup_log":
-            path = FOLLOWUP_DIR / "followup_log.jsonl"
-            if path.exists():
-                path.unlink()
-                cleared.append("发送记录")
-        elif t == "repair_orders":
-            cnt = 0
-            if REPAIR_ORDERS_DIR.exists():
-                for f in REPAIR_ORDERS_DIR.glob("repair_orders_*.json"):
-                    f.unlink()
-                    cnt += 1
-            if cnt:
-                cleared.append(f"工单数据快照（{cnt} 份）")
-        elif t == "reports":
-            cnt = 0
-            if REPORTS_DIR.exists():
-                for f in REPORTS_DIR.glob("*.xlsx"):
-                    f.unlink()
-                    cnt += 1
-            if cnt:
-                cleared.append(f"已生成报表（{cnt} 份）")
-        elif t == "output":
-            cnt = 0
-            if OUTPUT_DIR.exists():
-                for f in OUTPUT_DIR.glob("maintenance_orders_*.xlsx"):
-                    f.unlink()
-                    cnt += 1
-                crawl_manifest = OUTPUT_DIR / "crawl_manifest.json"
-                if crawl_manifest.exists():
-                    crawl_manifest.unlink()
-            if cnt:
-                cleared.append(f"历史工单原表（{cnt} 份）")
-        elif t == "recipients_cache":
-            path = CONFIG_DIR / "recipients.json"
-            if path.exists():
-                path.unlink()
-                cleared.append("联系人匹配缓存")
-        elif t == "run_manifest":
-            path = DATA_DIR / "run_manifest.json"
-            if path.exists():
-                path.unlink()
-                cleared.append("任务运行记录")
-
-    return jsonify({"cleared": cleared})
 
 
 # ── 任务执行函数 ──────────────────────────────────────────
@@ -2698,9 +2466,13 @@ def _render_accident_thresholds_card() -> str:
     document.documentElement.style.overflow = locked ? 'hidden' : '';
   }
   function setMsg(text, isErr) {
-    if (!msgEl) return;
-    msgEl.textContent = text || '';
-    msgEl.style.color = isErr ? '#dc2626' : '#15803d';
+    if (msgEl) {
+      msgEl.textContent = text || '';
+      msgEl.style.color = isErr ? '#dc2626' : '#15803d';
+    }
+    if (text && text !== '正在保存…' && window.MheroFeedback) {
+      window.MheroFeedback.toast(text, isErr ? 'error' : 'success');
+    }
   }
   async function submitThresholds(body) {
     setMsg('正在保存…', false);

@@ -81,14 +81,22 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
         "由系统定时任务统一调度",
         "<th>手机号</th>",
         "13800000001",
+        "猛士服务运营",
+        "清理缓存",
+        "手动触发任务",
+        "切换模式",
+        'href="/clear-cache"',
+        'href="/trigger"',
+        'href="/mode"',
         "▼",
         "▾",
     ):
         assert forbidden not in dash_visible
     assert "scheduler-status-card" not in dash_html
     assert "定时等候模式运行中" not in dash_html
+    assert "猛士售后智能管理" in dash_visible
+    assert "window.MheroFeedback" in dash_html
     assert "工单数据状态" in dash_visible or "更新于" in dash_visible
-    assert "清理缓存" in dash_visible
     assert "<th>接收人</th>" in dash_visible
     assert "李经理" in dash_visible
     assert "已发送" in dash_visible
@@ -144,24 +152,20 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     assert "由系统定时任务统一调度" not in status_json["next_fire"]
     assert "北京时间" in status_json["next_fire"]
 
-    clear_html = client.get("/clear-cache").get_data(as_text=True)
-    assert "清理缓存" in clear_html
-    assert "DMS 同步会话" not in clear_html
-    assert "▼" not in clear_html and "▾" not in clear_html
-
-    followup_dir = tmp_path / "followup"
-    followup_dir.mkdir(parents=True)
-    alert_hist = followup_dir / "alert_history.json"
-    alert_hist.write_text("{}", encoding="utf-8")
-    (followup_dir / "followup_log.jsonl").write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(web_console, "ALERT_HISTORY_PATH", alert_hist)
-    monkeypatch.setattr(web_console, "FOLLOWUP_DIR", followup_dir)
-
-    resp = client.post("/api/clear-cache", json={"targets": ["alert_history", "followup_log"]})
-    assert resp.status_code == 200
-    cleared = resp.get_json()["cleared"]
-    assert cleared == ["告警提醒历史", "发送记录"]
-    assert all(".json" not in item for item in cleared)
+    # 全部手动触发 / 模式切换 / 清理缓存 UI 与接口均已下线（后台定时自动调度保持运行）
+    for removed_get in ("/clear-cache", "/trigger", "/mode"):
+        assert client.get(removed_get).status_code == 404
+    for removed_post in (
+        "/api/clear-cache",
+        "/api/crawl",
+        "/api/run-test",
+        "/api/run-morning",
+        "/api/run-evening",
+        "/api/import-xlsx",
+        "/api/start-scheduler",
+        "/api/stop-scheduler",
+    ):
+        assert client.post(removed_post, json={}).status_code == 404
 
     clean = web_console._sanitize_ui_text("Playwright Chromium 爬取 repair_orders_2026.json 数据中台 SQLite CDP")
     for forbidden in ("Playwright", "Chromium", "爬取", ".json", "JSON", "数据中台", "SQLite", "CDP"):
@@ -171,12 +175,18 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
 def test_topbar_prevents_title_and_userbar_overlap():
     base_html = (web_console.PLUGIN_ROOT / "templates" / "base.html").read_text(encoding="utf-8")
     ds_css = (web_console.PLUGIN_ROOT / "static" / "ds" / "antd-lite.css").read_text(encoding="utf-8")
+    rules_html = (web_console.PLUGIN_ROOT / "templates" / "rules.html").read_text(encoding="utf-8")
     assert ".ant-modal-root .ant-modal-mask,\n.ant-modal-root .ant-modal {\n  opacity: 1;\n  transform: none;\n}" in ds_css
+    assert ".ant-alert-toast-auto" in ds_css
+    assert "ant-alert-toast-auto" in rules_html
     assert "--ds-page-max: 1360px;" in ds_css
     assert "--ds-page-pad: 24px;" in ds_css
     assert "--ant-header-height: 56px;" in ds_css
     assert '<header class="ant-header"><div class="in">' in base_html
     assert '<nav class="ds-nav" aria-label="主导航">' in base_html
+    assert "猛士售后智能管理" in base_html
+    assert "猛士服务运营" not in base_html
+    assert "ds_feedback()" in base_html
     assert "max-width: 960px" not in base_html
     assert "max-width: 1080px" not in base_html
     assert "max-width: 1280px" not in base_html
@@ -184,9 +194,9 @@ def test_topbar_prevents_title_and_userbar_overlap():
     assert "nav-mode" not in base_html
     assert "当前模式:" not in base_html
     nav_block = base_html.split('<nav class="ds-nav"', 1)[1].split("</nav>", 1)[0]
-    for removed in ('href="/mode"', 'href="/trigger"', 'href="/rules"', "模式切换", "手动触发", "规则管理"):
+    for removed in ('href="/mode"', 'href="/trigger"', 'href="/rules"', 'href="/clear-cache"', "模式切换", "手动触发", "规则管理", "清理缓存"):
         assert removed not in nav_block
-    for kept in ("仪表盘", "通知管理", "数据查看", "报表下载", "门店联系人", "清理缓存"):
+    for kept in ("仪表盘", "通知管理", "数据查看", "报表下载", "门店联系人"):
         assert kept in nav_block
     assert 'href="/notifications"' in nav_block
     assert 'href="/contacts"' in nav_block

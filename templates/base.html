@@ -97,8 +97,6 @@
     .entity-link:hover { text-decoration: underline; }
     .entity-link-vin { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
     .data-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-    .ds-nav > a.nav-danger { color: var(--red); }
-    .ds-nav > a.nav-danger.cur { color: var(--red); background: var(--color-notification-error-background); }
     @media (max-width: 768px) {
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
       .stat { min-width: 0; padding: 12px 8px; }
@@ -127,15 +125,13 @@
       {% if nav_perms.show_contacts %}
       <a href="/contacts" class="{{ 'cur' if request.path.startswith('/contacts') }}" {% if request.path.startswith('/contacts') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-team"/></svg>门店联系人</a>
       {% endif %}
-      {% if nav_perms.show_clear_cache %}
-      <a href="/clear-cache" class="nav-danger{{ ' cur' if request.path.startswith('/clear-cache') else '' }}" {% if request.path.startswith('/clear-cache') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-delete"/></svg>清理缓存</a>
-      {% endif %}
     </nav>
   </div></header>
   <div class="container"{% if request.path != '/' %} data-ds-back="/" data-ds-back-label="首页"{% endif %}>
     {% block content %}{% endblock %}
   </div>
-  <footer>猛士科技 · 交付服务部 · 服务运营 · 刘明轩开发</footer>
+  <footer>猛士售后智能管理 · 猛士科技 · 交付服务部 · 刘明轩开发</footer>
+  <script>{{ ds_feedback()|safe }}</script>
   <script src="/static/vendor/react.production.min.js"></script>
   <script src="/static/vendor/react-dom.production.min.js"></script>
   <script src="/static/vendor/dayjs.min.js"></script>

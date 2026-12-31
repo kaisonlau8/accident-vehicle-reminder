@@ -9,10 +9,7 @@
 </div>
 {% elif not snap_info %}
 <div class="card">
-  <p style="color:var(--gray); margin-bottom:12px;">暂无工单数据。</p>
-  {% if nav_perms.can_write_global %}
-  <a href="/trigger" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>前往手动触发</a>
-  {% endif %}
+  <p style="color:var(--gray); margin:0;">暂无工单数据，系统将按计划自动同步更新。</p>
 </div>
 {% else %}
 

@@ -14,10 +14,7 @@
 </div>
 {% elif not reports %}
 <div class="card">
-  <p style="color:var(--gray); margin-bottom:12px;">{{ '暂无历史归档的本店静态报表，您可点击上方按钮实时导出本店工单明细。' if nav_perms.is_store else '暂无生成的报表文件。' }}</p>
-  {% if nav_perms.can_write_global %}
-  <a href="/trigger" class="btn btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-play-circle"/></svg>前往手动触发生成报表</a>
-  {% endif %}
+  <p style="color:var(--gray); margin:0;">{{ '暂无历史归档的本店静态报表，您可点击上方按钮实时导出本店工单明细。' if nav_perms.is_store else '暂无生成的报表文件，系统将在每日定时任务后自动生成。' }}</p>
 </div>
 {% else %}
 <div class="card">

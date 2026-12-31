@@ -12,6 +12,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from urllib.parse import quote
+
 import requests
 from dotenv import load_dotenv
 
@@ -45,19 +47,25 @@ except ImportError:  # pragma: no cover
 
 try:
     from mhero_auth.heroclaw import (
+        build_card_action_blocks as _shared_build_action_blocks,
         ensure_card_action_button as _shared_ensure_card_button,
         ensure_text_action_link as _shared_ensure_text_link,
+        normalize_card_buttons as _shared_normalize_buttons,
         resolve_action_link as _shared_resolve_action_link,
     )
 except ImportError:  # pragma: no cover
+    _shared_build_action_blocks = None  # type: ignore[assignment]
     _shared_ensure_card_button = None  # type: ignore[assignment]
     _shared_ensure_text_link = None  # type: ignore[assignment]
+    _shared_normalize_buttons = None  # type: ignore[assignment]
     _shared_resolve_action_link = None  # type: ignore[assignment]
 
 BASE_URL = "https://open.feishu.cn/open-apis"
 DEFAULT_PUBLIC_BASE_URL = "https://sso-after-sales.m-hero.com"
-ACTION_LABEL_DATA = "查看事故车工单"
-ACTION_LABEL_REPORTS = "下载事故车报表"
+ACTION_LABEL_DATA = "查看在修数据"
+ACTION_LABEL_REPORTS = "报表下载"
+ACTION_LABEL_STORE = "查看本店事故车"
+ACTION_LABEL_DASHBOARD = "前往仪表盘"
 _REPORT_EVENT_TYPES = frozenset({
     "report_ready",
     "daily_summary_report",
@@ -68,17 +76,146 @@ _REPORT_EVENT_TYPES = frozenset({
 })
 
 
+def _accident_app_base_url() -> str:
+    app_override = (os.getenv("ACCIDENT_PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if app_override:
+        if app_override.endswith(("/data", "/reports")):
+            return app_override.rsplit("/", 1)[0]
+        if app_override.endswith("/accident"):
+            return app_override
+        return f"{app_override}/accident"
+    root = (
+        os.getenv("MHERO_PUBLIC_BASE_URL")
+        or os.getenv("PUBLIC_BASE_URL")
+        or DEFAULT_PUBLIC_BASE_URL
+    ).strip().rstrip("/") or DEFAULT_PUBLIC_BASE_URL
+    if root.endswith("/accident"):
+        return root
+    return f"{root}/accident"
+
+
+def accident_card_buttons(
+    event_type: str = "",
+    *,
+    store_code: str = "",
+    action_url: str = "",
+    action_label: str = "",
+) -> list[dict[str, str]]:
+    """构造事故车提醒 HeroClaw 交互卡片按钮列表。
+
+    - 单店卡片（Rule 1 超期提醒 / Rule 3 门店日报）：[查看本店事故车](primary) + [前往仪表盘](default)
+    - 区域/全国汇总卡片（Rule 4 / Rule 5）：[查看在修数据](primary) + [报表下载](default)
+    """
+    base = _accident_app_base_url()
+    norm_ev = str(event_type or "").strip().lower()
+    is_report = norm_ev in _REPORT_EVENT_TYPES
+    clean_code = str(store_code or "").strip().upper()
+    if is_report and not clean_code:
+        data_url = f"{base}/data"
+        reports_url = f"{base}/reports"
+        explicit_u = str(action_url or "").strip()
+        if explicit_u and explicit_u.rstrip("/") not in (data_url, reports_url):
+            primary_url = explicit_u
+            primary_label = str(action_label or "").strip() or ACTION_LABEL_DATA
+        else:
+            primary_url = data_url
+            primary_label = ACTION_LABEL_DATA
+        return [
+            {"label": primary_label, "url": primary_url, "type": "primary"},
+            {"label": ACTION_LABEL_REPORTS, "url": reports_url, "type": "default"},
+        ]
+    store_url = (
+        f"{base}/stores/{quote(clean_code, safe='')}"
+        if clean_code
+        else (str(action_url or "").strip() or f"{base}/data")
+    )
+    primary_label = str(action_label or "").strip() or ACTION_LABEL_STORE
+    return [
+        {"label": primary_label, "url": store_url, "type": "primary"},
+        {"label": ACTION_LABEL_DASHBOARD, "url": f"{base}/", "type": "default"},
+    ]
+
+
+def _normalize_buttons(buttons: list[dict] | None) -> list[dict[str, str]]:
+    if not buttons:
+        return []
+    if _shared_normalize_buttons is not None:
+        return _shared_normalize_buttons(buttons)
+    out: list[dict[str, str]] = []
+    for item in buttons:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        label = str(item.get("label") or item.get("text") or "查看详情").strip() or "查看详情"
+        raw_type = str(item.get("type") or "default").strip().lower()
+        btn_type = "danger" if raw_type in ("danger", "red") else ("primary" if raw_type == "primary" else "default")
+        out.append({"label": label, "url": url, "type": btn_type})
+    return out
+
+
+def _apply_card_buttons(card: dict, buttons: list[dict] | None) -> dict:
+    out = copy.deepcopy(card) if isinstance(card, dict) else {}
+    norm = _normalize_buttons(buttons)
+    if not norm:
+        return out
+    elems = out.get("elements")
+    if not isinstance(elems, list):
+        elems = []
+        out["elements"] = elems
+    if any(isinstance(el, dict) and el.get("tag") in ("action", "button") for el in elems):
+        return out
+    if _shared_build_action_blocks is not None:
+        blocks = _shared_build_action_blocks(norm, max_per_row=3)
+    else:
+        blocks = [
+            {
+                "tag": "action",
+                "actions": [
+                    {
+                        "tag": "button",
+                        "type": btn["type"],
+                        "text": {"tag": "plain_text", "content": btn["label"]},
+                        "url": btn["url"],
+                        "multi_url": {
+                            "url": btn["url"],
+                            "pc_url": btn["url"],
+                            "android_url": btn["url"],
+                            "ios_url": btn["url"],
+                        },
+                    }
+                    for btn in norm
+                ],
+            }
+        ]
+    insert_idx = len(elems) - 1 if (elems and isinstance(elems[-1], dict) and elems[-1].get("tag") == "note") else len(elems)
+    for offset, block in enumerate(blocks):
+        elems.insert(insert_idx + offset, block)
+    return out
+
+
 def accident_action_link(
     event_type: str = "",
     *,
     action_url: str = "",
     action_label: str = "",
+    store_code: str = "",
 ) -> tuple[str, str]:
     """解析事故车提醒业务页面深链接与按钮文案（兼容 MHERO_PUBLIC_BASE_URL 与 ACCIDENT_PUBLIC_BASE_URL）。"""
     norm_ev = str(event_type or "").strip().lower()
     is_report = norm_ev in _REPORT_EVENT_TYPES
-    subpath = "/reports" if is_report else "/data"
-    default_label = ACTION_LABEL_REPORTS if is_report else ACTION_LABEL_DATA
+    clean_code = str(store_code or "").strip().upper()
+    base = _accident_app_base_url()
+    if clean_code and not is_report:
+        default_url = f"{base}/stores/{quote(clean_code, safe='')}"
+        default_label = ACTION_LABEL_STORE
+    elif is_report:
+        default_url = f"{base}/reports"
+        default_label = ACTION_LABEL_REPORTS
+    else:
+        default_url = f"{base}/data"
+        default_label = ACTION_LABEL_DATA
 
     explicit_url = str(action_url or "").strip()
     eff_label = str(action_label or "").strip() or default_label
@@ -91,31 +228,7 @@ def accident_action_link(
             or DEFAULT_PUBLIC_BASE_URL
         ).strip().rstrip("/") or DEFAULT_PUBLIC_BASE_URL
         return f"{root}/{explicit_url.lstrip('/')}", eff_label
-
-    app_override = (os.getenv("ACCIDENT_PUBLIC_BASE_URL") or "").strip().rstrip("/")
-    if app_override:
-        if app_override.endswith(("/data", "/reports")):
-            base_app = app_override.rsplit("/", 1)[0]
-            return f"{base_app}{subpath}", eff_label
-        if app_override.endswith("/accident"):
-            return f"{app_override}{subpath}", eff_label
-        return f"{app_override}/accident{subpath}", eff_label
-
-    root_override = (
-        os.getenv("MHERO_PUBLIC_BASE_URL")
-        or os.getenv("PUBLIC_BASE_URL")
-        or DEFAULT_PUBLIC_BASE_URL
-    ).strip().rstrip("/") or DEFAULT_PUBLIC_BASE_URL
-    if root_override.endswith("/accident"):
-        root_override = root_override[: -len("/accident")]
-    if _shared_resolve_action_link is not None:
-        return _shared_resolve_action_link(
-            "accident",
-            norm_ev,
-            action_label=eff_label,
-            base_url=root_override,
-        )
-    return f"{root_override}/accident{subpath}", eff_label
+    return default_url, eff_label
 
 
 def ensure_text_action_link(text: str, action_url: str, action_label: str = ACTION_LABEL_DATA) -> str:
@@ -302,14 +415,25 @@ def send_text_message(
     action_url: str = "",
     action_label: str = "",
     event_type: str = "",
+    buttons: list[dict] | None = None,
 ) -> dict | None:
-    """发送文本消息给个人（自动附带事故车业务页面直达链接）。"""
+    """发送文本消息给个人（自动附带事故车业务页面直达链接与卡片按钮元数据）。"""
     meta = _ctx_meta()
     eff_event = str(event_type or meta.get("event_type") or "").strip()
+    eff_store_code = str(meta.get("store_code") or "").strip().upper()
+    eff_buttons = _normalize_buttons(buttons if buttons is not None else meta.get("buttons"))
+    if not eff_buttons:
+        eff_buttons = accident_card_buttons(
+            eff_event,
+            store_code=eff_store_code,
+            action_url=str(action_url or meta.get("action_url") or ""),
+            action_label=str(action_label or meta.get("action_label") or ""),
+        )
     eff_url, eff_label = accident_action_link(
         eff_event,
-        action_url=str(action_url or meta.get("action_url") or ""),
-        action_label=str(action_label or meta.get("action_label") or ""),
+        store_code=eff_store_code,
+        action_url=str(action_url or meta.get("action_url") or (eff_buttons[0]["url"] if eff_buttons else "")),
+        action_label=str(action_label or meta.get("action_label") or (eff_buttons[0]["label"] if eff_buttons else "")),
     )
     eff_text = ensure_text_action_link(mask_sensitive_text(text), eff_url, eff_label)
     if HeroClawClient is not None and is_heroclaw_enabled():
@@ -322,10 +446,11 @@ def send_text_message(
                 event_type=eff_event,
                 action_url=eff_url,
                 action_label=eff_label,
+                buttons=eff_buttons,
                 recipient_name=_resolved_recipient_name(open_id, meta),
                 recipient_role=str(meta.get("recipient_role") or ""),
                 region=str(meta.get("region") or ""),
-                store_code=str(meta.get("store_code") or ""),
+                store_code=eff_store_code,
                 store_name=str(meta.get("store_name") or ""),
                 biz_key=str(meta.get("biz_key") or ""),
             )
@@ -343,16 +468,27 @@ def send_card_message(
     action_url: str = "",
     action_label: str = "",
     event_type: str = "",
+    buttons: list[dict] | None = None,
 ) -> dict | None:
-    """发送交互式卡片消息给个人。card 为飞书 Card JSON 结构（自动保障底部直达按钮）。"""
+    """发送交互式卡片消息给个人。card 为飞书 Card JSON 结构（自动保障底部交互按钮）。"""
     meta = _ctx_meta()
     eff_event = str(event_type or meta.get("event_type") or "").strip()
+    eff_store_code = str(meta.get("store_code") or "").strip().upper()
+    eff_buttons = _normalize_buttons(buttons if buttons is not None else meta.get("buttons"))
+    if not eff_buttons:
+        eff_buttons = accident_card_buttons(
+            eff_event,
+            store_code=eff_store_code,
+            action_url=str(action_url or meta.get("action_url") or ""),
+            action_label=str(action_label or meta.get("action_label") or ""),
+        )
     eff_url, eff_label = accident_action_link(
         eff_event,
-        action_url=str(action_url or meta.get("action_url") or ""),
-        action_label=str(action_label or meta.get("action_label") or ""),
+        store_code=eff_store_code,
+        action_url=str(action_url or meta.get("action_url") or (eff_buttons[0]["url"] if eff_buttons else "")),
+        action_label=str(action_label or meta.get("action_label") or (eff_buttons[0]["label"] if eff_buttons else "")),
     )
-    eff_card = ensure_card_action_button(card, eff_url, eff_label)
+    eff_card = _apply_card_buttons(card, eff_buttons)
     if HeroClawClient is not None and is_heroclaw_enabled():
         try:
             res = HeroClawClient("accident").send_card(
@@ -363,10 +499,11 @@ def send_card_message(
                 event_type=eff_event,
                 action_url=eff_url,
                 action_label=eff_label,
+                buttons=eff_buttons,
                 recipient_name=_resolved_recipient_name(open_id, meta),
                 recipient_role=str(meta.get("recipient_role") or ""),
                 region=str(meta.get("region") or ""),
-                store_code=str(meta.get("store_code") or ""),
+                store_code=eff_store_code,
                 store_name=str(meta.get("store_name") or ""),
                 biz_key=str(meta.get("biz_key") or ""),
             )
@@ -484,8 +621,9 @@ def build_alert_card(
     *,
     action_url: str = "",
     action_label: str = "",
+    buttons: list[dict] | None = None,
 ) -> dict:
-    """构建单条超期告警卡片，根据级别设置不同颜色并附直达工单按钮。"""
+    """构建单条超期告警卡片，根据级别设置不同颜色并附 [查看本店事故车] + [前往仪表盘] 交互按钮。"""
     level = alert.get("level", {})
     icon = level.get("icon", "⚠️")
     label = level.get("label", "超期")
@@ -494,18 +632,18 @@ def build_alert_card(
     alert_count = alert.get("alert_count", 1)
     first_alert_date = alert.get("first_alert_date", "")
 
-    # 非首次提醒时追加提醒次数信息
     reminder_note = ""
     if alert_count > 1 and first_alert_date:
         reminder_note = f"\n这是第{alert_count}次提醒，首次提醒时间：{first_alert_date}"
 
-    eff_url, eff_label = accident_action_link(
+    eff_buttons = buttons if buttons is not None else accident_card_buttons(
         "overdue_days",
+        store_code=str(alert.get("store_code") or ""),
         action_url=action_url,
         action_label=action_label,
     )
 
-    return ensure_card_action_button(
+    return _apply_card_buttons(
         {
             "config": {"wide_screen_mode": True},
             "header": {
@@ -534,10 +672,13 @@ def build_alert_card(
                     "tag": "div",
                     "text": {"tag": "lark_md", "content": f"请及时跟进维修进度，完工后待办将自动结案。{reminder_note}"},
                 },
+                {
+                    "tag": "note",
+                    "elements": [{"tag": "plain_text", "content": "猛士售后智能管理 · HeroClaw"}],
+                },
             ],
         },
-        eff_url,
-        eff_label,
+        eff_buttons,
     )
 
 
@@ -545,10 +686,12 @@ def build_store_report_card(
     store_name: str,
     data: dict,
     *,
+    store_code: str = "",
     action_url: str = "",
     action_label: str = "",
+    buttons: list[dict] | None = None,
 ) -> dict:
-    """构建门店每日报表卡片（附查看事故车工单按钮）。"""
+    """构建门店每日报表卡片（附 [查看本店事故车] + [前往仪表盘] 交互按钮）。"""
     overdue_rows = ""
     for v in data.get("overdue_vehicles", []):
         level = v.get("level")
@@ -557,13 +700,15 @@ def build_store_report_card(
 
     date_range = data.get("date_range", "")
     title_suffix = f"（{date_range}）" if date_range else ""
-    eff_url, eff_label = accident_action_link(
+    eff_code = str(store_code or data.get("store_code") or "").strip().upper()
+    eff_buttons = buttons if buttons is not None else accident_card_buttons(
         "store_daily_summary",
+        store_code=eff_code,
         action_url=action_url,
         action_label=action_label,
     )
 
-    return ensure_card_action_button(
+    return _apply_card_buttons(
         {
             "config": {"wide_screen_mode": True},
             "header": {
@@ -588,12 +733,11 @@ def build_store_report_card(
                 {"tag": "hr"},
                 {
                     "tag": "note",
-                    "elements": [{"tag": "plain_text", "content": f"数据截止: {data.get('snapshot_date', '')} | 详细报表见附件 Excel"}],
+                    "elements": [{"tag": "plain_text", "content": f"数据截止: {data.get('snapshot_date', '')} | 详细报表见附件 Excel | 猛士售后智能管理"}],
                 },
             ],
         },
-        eff_url,
-        eff_label,
+        eff_buttons,
     )
 
 
@@ -603,21 +747,22 @@ def build_region_report_card(
     *,
     action_url: str = "",
     action_label: str = "",
+    buttons: list[dict] | None = None,
 ) -> dict:
-    """构建区域每日报表卡片（附下载事故车报表按钮）。"""
+    """构建区域每日报表卡片（附 [查看在修数据] + [报表下载] 交互按钮）。"""
     store_rows = ""
     for s in data.get("stores_summary", []):
         store_rows += f"\n- {s['store_name']}: 7~10天 {s['count_7d']}台 / 10~14天 {s['count_10d']}台 / ≥14天 {s['count_14d']}台"
 
     date_range = data.get("date_range", "")
     title_suffix = f"（{date_range}）" if date_range else ""
-    eff_url, eff_label = accident_action_link(
+    eff_buttons = buttons if buttons is not None else accident_card_buttons(
         "region_national_report",
         action_url=action_url,
         action_label=action_label,
     )
 
-    return ensure_card_action_button(
+    return _apply_card_buttons(
         {
             "config": {"wide_screen_mode": True},
             "header": {
@@ -648,12 +793,11 @@ def build_region_report_card(
                 {"tag": "hr"},
                 {
                     "tag": "note",
-                    "elements": [{"tag": "plain_text", "content": f"数据截止: {data.get('snapshot_date', '')} | 详细报表见附件 Excel"}],
+                    "elements": [{"tag": "plain_text", "content": f"数据截止: {data.get('snapshot_date', '')} | 详细报表见附件 Excel | 猛士售后智能管理"}],
                 },
             ],
         },
-        eff_url,
-        eff_label,
+        eff_buttons,
     )
 
 
@@ -662,21 +806,22 @@ def build_national_summary_card(
     *,
     action_url: str = "",
     action_label: str = "",
+    buttons: list[dict] | None = None,
 ) -> dict:
-    """构建全国每日报表摘要卡片（配合 Excel 文件发送，附下载事故车报表按钮）。"""
+    """构建全国每日报表摘要卡片（配合 Excel 文件发送，附 [查看在修数据] + [报表下载] 交互按钮）。"""
     region_rows = ""
     for r in data.get("regions", []):
         region_rows += f"\n- {r['region']}: 7~10天 {r['count_7d']}台 / 10~14天 {r['count_10d']}台 / ≥14天 {r['count_14d']}台"
 
     date_range = data.get("date_range", "")
     title_suffix = f"（{date_range}）" if date_range else ""
-    eff_url, eff_label = accident_action_link(
+    eff_buttons = buttons if buttons is not None else accident_card_buttons(
         "report_ready",
         action_url=action_url,
         action_label=action_label,
     )
 
-    return ensure_card_action_button(
+    return _apply_card_buttons(
         {
             "config": {"wide_screen_mode": True},
             "header": {
@@ -712,12 +857,11 @@ def build_national_summary_card(
                 {"tag": "hr"},
                 {
                     "tag": "note",
-                    "elements": [{"tag": "plain_text", "content": f"数据截止: {data.get('snapshot_date', '')} | 详细报表见附件 Excel"}],
+                    "elements": [{"tag": "plain_text", "content": f"数据截止: {data.get('snapshot_date', '')} | 详细报表见附件 Excel | 猛士售后智能管理"}],
                 },
             ],
         },
-        eff_url,
-        eff_label,
+        eff_buttons,
     )
 
 

@@ -208,17 +208,22 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     auth = _setup_synthetic_env(tmp_path, monkeypatch)
     client = wc.app.test_client()
 
-    # ── 1) admin: 全部页面与写接口均畅通 ──────────────────────────
+    # ── 1) admin: 全部业务页面与写接口均畅通，手动触发/清理缓存 UI 已下线 ──
     client.set_cookie(auth.cfg.cookie_name, _cookie(auth, "adm1", "admin", ga=True))
     dash_adm = client.get("/").get_data(as_text=True)
     assert VIN_A in dash_adm and VIN_B in dash_adm
-    assert 'href="/notifications"' in dash_adm and 'href="/clear-cache"' in dash_adm and 'href="/contacts"' in dash_adm
-    assert 'href="/mode"' in dash_adm and 'href="/trigger"' in dash_adm
+    assert 'href="/notifications"' in dash_adm and 'href="/contacts"' in dash_adm
+    assert 'href="/clear-cache"' not in dash_adm
+    assert 'href="/mode"' not in dash_adm and 'href="/trigger"' not in dash_adm
     assert client.get("/data").status_code == 200
     assert client.get("/reports").status_code == 200
     assert client.get("/contacts").status_code == 200
     assert client.get("/notifications").status_code == 200
-    assert client.get("/clear-cache").status_code == 200
+    assert client.get("/clear-cache").status_code == 404
+    assert client.get("/mode").status_code == 404
+    assert client.get("/trigger").status_code == 404
+    assert client.post("/api/clear-cache", json={"targets": ["alert_history"]}).status_code == 404
+    assert client.post("/api/run-morning", json={"skip_crawl": True}).status_code == 404
     assert client.post("/api/contacts/store", json={"code": "S002", "manager_name": "超管新经理", "open_id": "ou_new"}).status_code == 200
 
     # ── 2) readonly_admin: 全量只读 + 零写入 ──────────────────────
@@ -226,19 +231,16 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     dash_ro = client.get("/").get_data(as_text=True)
     assert VIN_A in dash_ro and VIN_B in dash_ro
     assert 'href="/notifications"' in dash_ro
-    assert 'href="/mode"' not in dash_ro and 'href="/trigger"' not in dash_ro
+    assert 'href="/mode"' not in dash_ro and 'href="/trigger"' not in dash_ro and 'href="/clear-cache"' not in dash_ro
     assert client.get("/notifications").status_code == 200
-    assert client.get("/clear-cache").status_code == 200
-    assert 'id="btn-clear-selected"' not in client.get("/clear-cache").get_data(as_text=True)
+    assert client.get("/clear-cache").status_code == 404
     contacts_ro = client.get("/contacts").get_data(as_text=True)
     assert 'id="btn-nat-add"' not in contacts_ro and "data-store-edit=" not in contacts_ro
     for ep, body in (
-        ("/api/clear-cache", {"targets": ["alert_history"]}),
         ("/api/contacts/store", {"code": "S001", "manager_name": "x", "open_id": "ou_1"}),
         ("/api/contacts/national", {"name": "x", "open_id": "ou_1"}),
         ("/api/todo-settings", {"todo_for_store": False}),
         ("/api/accident/thresholds", {"thresholds": [5, 10, 15]}),
-        ("/api/run-morning", {"skip_crawl": True}),
     ):
         assert client.post(ep, json=body).status_code == 403
 
@@ -252,10 +254,11 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     assert client.get("/reports").status_code == 200
     assert client.get("/stores/S002").status_code == 200
 
-    # 配置与清理页全部 403
-    for blocked in ("/rules", "/notifications", "/clear-cache", "/mode", "/trigger", "/api/todo-settings", "/api/accident/thresholds"):
+    # 配置页全部 403，已下线的手动触发/清理页返回 404
+    for blocked in ("/rules", "/notifications", "/api/todo-settings", "/api/accident/thresholds"):
         assert client.get(blocked).status_code == 403
-    assert client.post("/api/clear-cache", json={"targets": ["alert_history"]}).status_code == 403
+    for gone in ("/clear-cache", "/mode", "/trigger"):
+        assert client.get(gone).status_code == 404
     assert client.post("/api/contacts/national", json={"name": "越权全国", "open_id": "ou_x"}).status_code == 403
     assert client.post("/api/contacts/national/delete", json={"key": "总部张"}).status_code == 403
 
@@ -306,7 +309,7 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     cells = "\n".join(str(v) for row in wb.active.iter_rows(values_only=True) for v in row if v is not None)
     assert VIN_A in cells and VIN_B not in cells
 
-    for blocked in ("/contacts", "/rules", "/notifications", "/clear-cache", "/mode", "/trigger"):
+    for blocked in ("/contacts", "/rules", "/notifications"):
         assert client.get(blocked).status_code == 403
     assert client.post("/api/contacts/store", json={"code": "S001", "manager_name": "x", "open_id": "ou_1"}).status_code == 403
 
@@ -329,6 +332,6 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     assert VIN_A not in dash_u and VIN_B not in dash_u
     assert 'href="/data"' not in dash_u and 'href="/reports"' not in dash_u and 'href="/contacts"' not in dash_u
     assert 'href="/notifications"' not in dash_u and 'href="/clear-cache"' not in dash_u
-    for blocked in ("/data", "/reports", "/reports/export-my-stores", "/reports/download/national_report_2026-12-30.xlsx", "/stores/S001", "/contacts", "/rules", "/notifications", "/clear-cache", "/mode", "/trigger"):
+    for blocked in ("/data", "/reports", "/reports/export-my-stores", "/reports/download/national_report_2026-12-30.xlsx", "/stores/S001", "/contacts", "/rules", "/notifications"):
         assert client.get(blocked).status_code == 403
-    assert client.post("/api/clear-cache", json={"targets": ["alert_history"]}).status_code == 403
+    assert client.post("/api/contacts/national", json={"name": "x", "open_id": "ou_1"}).status_code == 403
