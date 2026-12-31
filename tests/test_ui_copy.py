@@ -109,14 +109,21 @@ def test_templates_and_clear_cache_use_clean_business_copy(tmp_path: Path, monke
     assert r_edit.status_code == 302
     assert "/notifications" in (r_edit.headers.get("Location") or "")
 
+    import re as _re
+
     notif_html = client.get("/notifications").get_data(as_text=True)
-    notif_visible = notif_html.split("<body", 1)[1].split("<script>", 1)[0]
-    for forbidden in ("Rule 1", "card+file", "current_stage", "→", "daily @", "▼", "▾", "SQLite", "JSON", "open_id", "（系统自动同步）"):
+    notif_visible = _re.sub(r"<(script|style)\b[^>]*>.*?</\1>", "", notif_html.split("<body", 1)[1], flags=_re.S | _re.I)
+    for forbidden in ("Rule 1", "card+file", "current_stage", "→", "daily @", "▼", "▾", "SQLite", "JSON", "open_id", "（系统自动同步）", "13900000001", "139****0001"):
         assert forbidden not in notif_visible
     assert "超期分级阈值" in notif_visible
     assert "每日 10:00" in notif_visible
     assert "已作废" in notif_visible
-    assert "管理门店联系人与全国收件人" in notif_visible
+    assert "查看门店联系人" in notif_visible
+    assert 'id="acc-national-card"' in notif_html
+    assert "全国收件人" in notif_html
+    assert "王总" in notif_html
+    assert 'id="btn-nat-add"' in notif_html
+    assert 'id="nat-modal"' in notif_html
 
     monkeypatch.setattr(
         web_console,
@@ -216,7 +223,7 @@ def test_contacts_page_removes_manual_sync_controls(monkeypatch):
                 }
             },
             "regions": {},
-            "national_recipients": {},
+            "national_recipients": {"王总": {"phone": "13900001234", "open_id": "ou_nat1"}},
         },
     )
     client = web_console.app.test_client()
@@ -225,7 +232,8 @@ def test_contacts_page_removes_manual_sync_controls(monkeypatch):
     assert "门店列表" in visible
     assert "MSCHUB002" in visible
     assert "武汉光谷" in visible
-    assert "全国收件人" in visible
+    assert "前往猛士联络人维护" in visible
+    assert 'href="https://sso-after-sales.m-hero.com/contacts/"' in visible
     for forbidden in (
         "立即同步",
         "手动同步",
@@ -233,19 +241,30 @@ def test_contacts_page_removes_manual_sync_controls(monkeypatch):
         "/contacts/sync",
         "/contacts/upload",
         "（系统自动同步）",
+        "系统自动同步",
         "接收区域及全国汇总报表",
+        "全国收件人",
+        "btn-nat-add",
+        "nat-modal",
+        "store-contact-modal",
+        "data-store-edit",
+        "<th>操作</th>",
+        "<form",
+        "<button",
         "<th>手机号</th>",
+        "13900001234",
         "onsubmit=\"return confirm",
         "▼",
         "▾",
     ):
         assert forbidden not in visible
-    assert 'id="btn-nat-add"' in visible
-    assert 'id="nat-modal"' in visible
-    assert 'id="nat-delete-modal"' in visible
     assert client.post("/contacts/sync-bitable").status_code == 404
     assert client.post("/contacts/sync").status_code == 404
     assert client.post("/contacts/upload").status_code == 404
+    for method in ("post", "put", "patch", "delete"):
+        resp = getattr(client, method)("/api/contacts/store", json={"code": "MSCHUB002", "manager_name": "测试"})
+        assert resp.status_code == 403
+        assert "猛士联络人" in resp.get_json()["error"]
 
 
 def test_notifications_management_page_and_heroclaw_delivery_mode(tmp_path: Path, monkeypatch):
@@ -645,8 +664,12 @@ def test_national_recipients_crud_and_heroclaw_recipient_name_resolution(tmp_pat
     names_after_edit = [x["name"] for x in r_edit.get_json()["items"]]
     assert "王总（运营）" in names_after_edit and "王总" not in names_after_edit
 
+    notif_html = client.get("/notifications").get_data(as_text=True)
+    assert "王总（运营）" in notif_html
+    assert "13900001234" not in notif_html
+    assert "139****1234" not in notif_html
     contacts_html = client.get("/contacts").get_data(as_text=True)
-    assert "王总（运营）" in contacts_html
+    assert "全国收件人" not in contacts_html
     assert "13900001234" not in contacts_html
 
     # 4) 删除全国收件人

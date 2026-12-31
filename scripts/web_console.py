@@ -1729,12 +1729,9 @@ def contacts_page():
 
     stores_config = load_stores_config()
     stores = stores_config.get("stores", {})
-    regions = stores_config.get("regions", {})
-    national = stores_config.get("national_recipients", {})
     local_by_code, local_by_name = _build_local_store_indexes(stores_config)
 
     store_list = []
-    any_store_editable = False
     for code, info in stores.items():
         manager = info.get("service_manager") or {}
         supervisor = info.get("supervisor") or {}
@@ -1746,9 +1743,6 @@ def contacts_page():
         )
         eff_code = canon_code or str(code or "").strip().upper()
         region_val = str(info.get("region", "") or "").strip()
-        can_edit_store = _can_write_region(region_val)
-        if can_edit_store:
-            any_store_editable = True
         store_list.append(
             {
                 "code": eff_code or code,
@@ -1757,64 +1751,31 @@ def contacts_page():
                 "region": mask_sensitive_text(region_val),
                 "supervisor": mask_sensitive_text(supervisor.get("name", "")),
                 "manager": mask_sensitive_text(manager.get("name", "")),
-                "manager_open_id": str(manager.get("open_id") or ""),
                 "manager_ok": bool(manager.get("open_id") or manager.get("phone")),
-                "can_edit_store": can_edit_store,
             }
         )
     store_list.sort(key=lambda s: (s["region"], s["code"]))
 
-    national_list = _national_items_for_ui(stores_config)
-    staff_options = build_staff_directory(stores_config)
-    can_edit_national = _is_admin_request()
-
     return render_template(
         "contacts.html",
         store_list=store_list,
-        regions=regions,
-        national=national,
-        national_list=national_list,
-        staff_options=staff_options,
-        can_edit=can_edit_national,
-        can_edit_national=can_edit_national,
-        can_edit_any_store=any_store_editable,
     )
 
 
-@app.route("/api/contacts/store", methods=["POST"])
-def api_contacts_store_update():
-    denied = _require_roles(("admin", "supervisor"), as_json=True, message="仅管理员或所辖区域督导可维护门店联系人")
-    if denied is not None:
-        return denied
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict):
-        return jsonify({"ok": False, "error": "请求参数格式不正确"}), 400
-    raw_code = str(payload.get("code") or payload.get("store_code") or "").strip().upper()
-    if not raw_code:
-        return jsonify({"ok": False, "error": "缺少门店编码"}), 400
+_STORE_CONTACTS_READONLY_MSG = "门店联系人仅支持只读查看，请前往「猛士联络人」中台维护"
 
-    stores_config = load_stores_config()
-    local_by_code, local_by_name = _build_local_store_indexes(stores_config)
-    target = local_by_code.get(raw_code)
-    target_region = str((target or {}).get("region") or "").strip()
-    if not target_region:
-        detail = _lookup_store_detail(raw_code, host_header=_entity_host_header())
-        target_region = str(detail.get("region") or "").strip()
-    if not target_region and target is None:
-        return jsonify({"ok": False, "error": "未找到对应门店"}), 404
-    if not _can_write_region(target_region):
-        return jsonify({"ok": False, "error": "forbidden", "message": "仅可维护所辖售后区域内的门店联系人"}), 403
 
-    ok, err, item = _upsert_store_contact_override(
-        store_code=raw_code,
-        manager_name=str(payload.get("manager_name") or payload.get("name") or ""),
-        open_id=str(payload.get("open_id") or ""),
-        phone=str(payload.get("phone") or ""),
-        action=str(payload.get("action") or "save").strip().lower(),
-    )
-    if not ok:
-        return jsonify({"ok": False, "error": err}), 400
-    return jsonify({"ok": True, "item": item})
+@app.route("/api/contacts/store", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@app.route("/api/contacts/store/<path:subpath>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def api_contacts_store_update(subpath: str = ""):
+    del subpath
+    return jsonify(
+        {
+            "ok": False,
+            "error": _STORE_CONTACTS_READONLY_MSG,
+            "message": _STORE_CONTACTS_READONLY_MSG,
+        }
+    ), 403
 
 
 @app.route("/stores/<store_code>")
@@ -2104,7 +2065,7 @@ def contacts_national_add():
         open_id=str(request.form.get("open_id") or ""),
         phone=str(request.form.get("phone") or ""),
     )
-    return redirect(url_for("contacts_page"))
+    return redirect("/notifications", code=303)
 
 
 @app.route("/contacts/national/delete", methods=["POST"])
@@ -2113,7 +2074,7 @@ def contacts_national_delete():
     if denied is not None:
         return denied
     _delete_national_recipient(str(request.form.get("key") or request.form.get("name") or ""))
-    return redirect(url_for("contacts_page"))
+    return redirect("/notifications", code=303)
 
 
 # ── API 路由 ──────────────────────────────────────────────
@@ -2382,24 +2343,27 @@ def _sync_notify_store_from_threshold(
         _syncing_accident_config.active = False
 
 
+def _safe_inline_json(data: object) -> str:
+    return (
+        json.dumps(data, ensure_ascii=False)
+        .replace("/", "\\/")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+
+
 def _render_accident_thresholds_card() -> str:
-    """在统一「通知管理」页面渲染事故车三级超期阈值、执行时段与全国收件人联动卡片。"""
-    meta = load_overdue_thresholds_meta()
+    """在统一「通知管理」页面渲染事故车三级超期阈值与「全国收件人」管理卡片。"""
+    try:
+        meta = load_overdue_thresholds_meta()
+    except Exception:  # noqa: BLE001
+        meta = {"thresholds": list(DEFAULT_OVERDUE_THRESHOLDS), "updated_at": "", "updated_by": ""}
     ths = meta["thresholds"]
     t1, t2, t3 = (ths + [7, 10, 14])[:3]
     can_edit = _is_admin_request()
     stores_cfg = load_stores_config()
-    nat_map = stores_cfg.get("national_recipients") or {}
-    nat_names = (
-        [str(name).strip() for name in nat_map.keys() if str(name).strip()]
-        if isinstance(nat_map, dict)
-        else []
-    )
-    if nat_names:
-        nat_chips = "".join(f'<span class="hc-tag hc-tag-role">{escape(n)}</span>' for n in nat_names)
-        nat_summary = f"全国收件人（{len(nat_names)} 人）：{nat_chips}"
-    else:
-        nat_summary = '<span class="muted">暂未配置全国收件人</span>'
+    national_list = _national_items_for_ui(stores_cfg)
+    staff_options = build_staff_directory(stores_cfg) if can_edit else []
 
     updated_meta = ""
     if meta.get("updated_at"):
@@ -2557,8 +2521,268 @@ def _render_accident_thresholds_card() -> str:
         else ('<span class="ant-tag" id="acc-th-meta">只读</span>' if not can_edit else '<span class="acc-th-meta" id="acc-th-meta"></span>')
     )
 
+    # 全国收件人表格行（严格只显示姓名与匹配状态，严禁展示明文或脱敏手机号）
+    nat_rows_parts: list[str] = []
+    for item in national_list:
+        nm_esc = escape(str(item.get("name") or ""), quote=True)
+        oid_esc = escape(str(item.get("open_id") or ""), quote=True)
+        status_tag = (
+            '<span class="hc-tag hc-tag-on">已匹配</span>'
+            if item.get("resolved")
+            else '<span class="hc-tag hc-tag-off">待匹配</span>'
+        )
+        ops_td = (
+            f'<td><div class="acc-nat-actions">'
+            f'<button type="button" class="ant-btn ant-btn-sm" data-nat-edit="{nm_esc}" data-nat-oid="{oid_esc}">编辑</button>'
+            f'<button type="button" class="ant-btn ant-btn-sm ant-btn-danger" data-nat-del="{nm_esc}">删除</button>'
+            f"</div></td>"
+            if can_edit
+            else ""
+        )
+        nat_rows_parts.append(f"<tr><td>{nm_esc}</td><td>{status_tag}</td>{ops_td}</tr>")
+    if nat_rows_parts:
+        nat_tbody_html = "".join(nat_rows_parts)
+    else:
+        colspan = 3 if can_edit else 2
+        nat_tbody_html = f'<tr><td colspan="{colspan}" style="color:var(--color-text-secondary,#737373);">暂无全国收件人</td></tr>'
+
+    nat_head_right = (
+        '<button type="button" class="ant-btn ant-btn-primary ant-btn-sm" id="btn-nat-add">'
+        '<svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>新增全国收件人</button>'
+        if can_edit
+        else '<span class="ant-tag">只读</span>'
+    )
+    nat_ops_th = "<th>操作</th>" if can_edit else ""
+
+    if can_edit:
+        staff_json = _safe_inline_json(staff_options)
+        nat_modal_and_js = f"""
+<div class="hc-modal-mask" id="nat-modal" role="dialog" aria-modal="true" aria-labelledby="nat-modal-title">
+  <div class="hc-modal-dialog is-sm">
+    <div class="hc-modal-head">
+      <h3 id="nat-modal-title">新增全国收件人</h3>
+      <button type="button" class="ds-close" id="nat-modal-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form id="nat-form" data-feedback-off>
+      <div class="hc-modal-body">
+        <input type="hidden" id="nat-orig-key" value="">
+        <input type="hidden" id="nat-open-id" value="">
+        <div class="hc-field" id="nat-staff-wrap">
+          <label for="nat-staff-search">从员工目录选择</label>
+          <input class="ant-input" type="text" id="nat-staff-search" placeholder="输入姓名、区域或门店筛选">
+          <div class="acc-nat-staff-list" id="nat-staff-list"></div>
+        </div>
+        <div class="hc-field">
+          <label for="nat-name">姓名</label>
+          <input class="ant-input" type="text" id="nat-name" placeholder="请输入姓名" required>
+        </div>
+        <details class="acc-nat-ext-box" id="nat-ext-details">
+          <summary>+ 维护外部人员手机号（选填）</summary>
+          <div class="hc-field" style="margin-top:10px;">
+            <label for="nat-phone">手机号</label>
+            <input class="ant-input" type="text" id="nat-phone" placeholder="11 位手机号（仅用于匹配飞书账号）">
+          </div>
+        </details>
+        <div class="acc-nat-err" id="nat-err" role="alert"></div>
+      </div>
+      <div class="hc-modal-foot">
+        <button type="button" class="ant-btn" id="nat-modal-cancel">取消</button>
+        <button type="submit" class="ant-btn ant-btn-primary" id="nat-modal-save">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script type="application/json" id="nat-staff-boot">{staff_json}</script>
+<script>
+(function(){{
+  var staffBoot = document.getElementById('nat-staff-boot');
+  var staffList = [];
+  try {{ staffList = JSON.parse(staffBoot ? staffBoot.textContent : '[]') || []; }} catch (_e) {{ staffList = []; }}
+
+  var modal = document.getElementById('nat-modal');
+  var form = document.getElementById('nat-form');
+  var tbody = document.getElementById('nat-tbody');
+  var countEl = document.getElementById('nat-count');
+  var titleEl = document.getElementById('nat-modal-title');
+  var origEl = document.getElementById('nat-orig-key');
+  var oidEl = document.getElementById('nat-open-id');
+  var nameEl = document.getElementById('nat-name');
+  var phoneEl = document.getElementById('nat-phone');
+  var searchEl = document.getElementById('nat-staff-search');
+  var listBox = document.getElementById('nat-staff-list');
+  var extDetails = document.getElementById('nat-ext-details');
+  var errEl = document.getElementById('nat-err');
+  if (!modal || !form || !tbody) return;
+
+  function esc(s) {{
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch){{
+      return ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}})[ch];
+    }});
+  }}
+  function syncScrollLock() {{
+    if (window.MheroModalLock && typeof window.MheroModalLock.sync === 'function') {{
+      window.MheroModalLock.sync();
+      return;
+    }}
+    var anyOpen = !!document.querySelector('.hc-modal-mask.is-open');
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
+    document.documentElement.style.overflow = anyOpen ? 'hidden' : '';
+  }}
+  function showErr(msg) {{
+    if (!errEl) return;
+    errEl.textContent = msg || '';
+    errEl.style.display = msg ? '' : 'none';
+  }}
+  function renderStaff(query) {{
+    if (!listBox) return;
+    var q = String(query || '').trim().toLowerCase();
+    var filtered = staffList.filter(function(item){{
+      if (!q) return true;
+      return (item.name + ' ' + item.role_label + ' ' + item.region + ' ' + item.store_name).toLowerCase().indexOf(q) !== -1;
+    }}).slice(0, 60);
+    if (!filtered.length) {{
+      listBox.innerHTML = '<div style="padding:10px 12px;font-size:13px;color:var(--color-text-secondary,#737373);">未找到匹配人员</div>';
+      return;
+    }}
+    var curOid = oidEl ? oidEl.value : '';
+    listBox.innerHTML = filtered.map(function(it){{
+      var sub = [it.role_label, it.region, it.store_name].filter(Boolean).join(' · ');
+      var sel = curOid && curOid === it.open_id ? ' is-selected' : '';
+      return '<button type="button" class="acc-nat-staff-item' + sel + '" data-pick-oid="' + esc(it.open_id) + '" data-pick-name="' + esc(it.name) + '">' +
+        '<span>' + esc(it.name) + '</span>' +
+        '<span class="acc-nat-staff-sub">' + esc(sub) + '</span>' +
+        '</button>';
+    }}).join('');
+  }}
+  function renderRows(items) {{
+    if (countEl) countEl.textContent = String((items || []).length);
+    if (!items || !items.length) {{
+      tbody.innerHTML = '<tr><td colspan="3" style="color:var(--color-text-secondary,#737373);">暂无全国收件人</td></tr>';
+      return;
+    }}
+    tbody.innerHTML = items.map(function(it){{
+      var badge = it.resolved ? '<span class="hc-tag hc-tag-on">已匹配</span>' : '<span class="hc-tag hc-tag-off">待匹配</span>';
+      return '<tr>' +
+        '<td>' + esc(it.name) + '</td>' +
+        '<td>' + badge + '</td>' +
+        '<td><div class="acc-nat-actions">' +
+          '<button type="button" class="ant-btn ant-btn-sm" data-nat-edit="' + esc(it.name) + '" data-nat-oid="' + esc(it.open_id || '') + '">编辑</button>' +
+          '<button type="button" class="ant-btn ant-btn-sm ant-btn-danger" data-nat-del="' + esc(it.name) + '">删除</button>' +
+        '</div></td></tr>';
+    }}).join('');
+  }}
+  function openModal(mode, name, openId) {{
+    titleEl.textContent = mode === 'edit' ? ('编辑全国收件人：' + name) : '新增全国收件人';
+    origEl.value = mode === 'edit' ? (name || '') : '';
+    oidEl.value = openId || '';
+    nameEl.value = name || '';
+    phoneEl.value = '';
+    searchEl.value = '';
+    if (extDetails) extDetails.open = false;
+    showErr('');
+    renderStaff('');
+    modal.classList.add('is-open');
+    syncScrollLock();
+  }}
+  function closeModal() {{
+    modal.classList.remove('is-open');
+    syncScrollLock();
+  }}
+  async function confirmDelete(key) {{
+    var ok = false;
+    if (window.MheroFeedback && typeof window.MheroFeedback.confirm === 'function') {{
+      ok = await window.MheroFeedback.confirm({{
+        title: '确认删除全国收件人',
+        content: '确认删除全国收件人「' + key + '」吗？',
+        type: 'error',
+        danger: true,
+        okText: '确认删除',
+        cancelText: '取消'
+      }});
+    }}
+    if (!ok) return;
+    try {{
+      var resp = await fetch('/api/contacts/national/delete', {{
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ key: key }})
+      }});
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || '删除失败');
+      renderRows(data.items || []);
+      if (window.MheroFeedback) window.MheroFeedback.toast('已删除全国收件人', 'success');
+    }} catch (err) {{
+      if (window.MheroFeedback) window.MheroFeedback.toast(err.message || '删除失败', 'error');
+    }}
+  }}
+
+  var addBtn = document.getElementById('btn-nat-add');
+  if (addBtn) addBtn.addEventListener('click', function(){{ openModal('add', '', ''); }});
+  var closeBtn = document.getElementById('nat-modal-close');
+  var cancelBtn = document.getElementById('nat-modal-cancel');
+  if (closeBtn) closeBtn.addEventListener('click', closeModal);
+  if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+  modal.addEventListener('click', function(e){{ if (e.target === modal) closeModal(); }});
+  document.addEventListener('keydown', function(e){{
+    if (e.key === 'Escape' && modal.classList.contains('is-open')) closeModal();
+  }});
+
+  if (searchEl) searchEl.addEventListener('input', function(){{ renderStaff(searchEl.value); }});
+  if (listBox) listBox.addEventListener('click', function(e){{
+    var btn = e.target.closest('[data-pick-oid]');
+    if (!btn) return;
+    oidEl.value = btn.getAttribute('data-pick-oid') || '';
+    nameEl.value = btn.getAttribute('data-pick-name') || '';
+    renderStaff(searchEl ? searchEl.value : '');
+    showErr('');
+  }});
+
+  tbody.addEventListener('click', function(e){{
+    var editBtn = e.target.closest('[data-nat-edit]');
+    if (editBtn) {{
+      openModal('edit', editBtn.getAttribute('data-nat-edit'), editBtn.getAttribute('data-nat-oid'));
+      return;
+    }}
+    var delBtn = e.target.closest('[data-nat-del]');
+    if (delBtn) confirmDelete(delBtn.getAttribute('data-nat-del') || '');
+  }});
+
+  form.addEventListener('submit', async function(e){{
+    e.preventDefault();
+    showErr('');
+    var payload = {{
+      orig_key: origEl.value.trim(),
+      name: nameEl.value.trim(),
+      open_id: oidEl.value.trim(),
+      phone: phoneEl.value.trim()
+    }};
+    if (!payload.name) {{ showErr('请输入姓名'); return; }}
+    try {{
+      var resp = await fetch('/api/contacts/national', {{
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify(payload)
+      }});
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+      renderRows(data.items || []);
+      closeModal();
+      if (window.MheroFeedback) window.MheroFeedback.toast('已保存全国收件人', 'success');
+    }} catch (err) {{
+      showErr(err.message || '保存失败');
+    }}
+  }});
+}})();
+</script>
+"""
+    else:
+        nat_modal_and_js = ""
+
     return f"""
 <style>
+.acc-top-stack {{ display: flex; flex-direction: column; gap: 16px; }}
 .acc-th-card {{
   background: var(--ant-color-bg-container, #fff);
   border: 1px solid var(--ant-color-split, #ebebeb);
@@ -2575,16 +2799,34 @@ def _render_accident_thresholds_card() -> str:
 .acc-th-msg {{ font-size: 13px; font-weight: 500; }}
 .acc-th-readonly {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
 .acc-th-info {{
-  display: flex; flex-direction: column; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 12px 14px; border-radius: 12px;
   background: var(--color-background-secondary-default, #f8fafc);
   border: 1px solid var(--ant-color-split, #ebebeb);
   font-size: 13px; line-height: 1.55; color: var(--color-text-secondary, #525252);
 }}
 .acc-th-facts {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
-.acc-th-nat {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
-.acc-th-nat-list {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--color-text-primary, #171717); }}
+.acc-nat-actions {{ display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+.acc-nat-staff-list {{
+  max-height: 210px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--ant-color-split, #e5e5e5); border-radius: 12px;
+  background: var(--ant-color-bg-container, #fff);
+}}
+.acc-nat-staff-item {{
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border: 0; border-bottom: 1px solid var(--ant-color-split, #f0f0f0);
+  background: transparent; text-align: left; cursor: pointer; font-family: inherit; font-size: 13.5px;
+  color: var(--color-text-primary, #171717);
+}}
+.acc-nat-staff-item:last-child {{ border-bottom: 0; }}
+.acc-nat-staff-item:hover, .acc-nat-staff-item.is-selected {{ background: var(--color-pill-tab-blue-selected-background, #eff6ff); }}
+.acc-nat-staff-sub {{ font-size: 12px; color: var(--color-text-secondary, #737373); }}
+.acc-nat-err {{ font-size: 13px; color: #dc2626; display: none; }}
+.acc-nat-ext-box {{ border: 1px solid var(--ant-color-split, #e5e5e5); border-radius: 12px; padding: 12px 14px; background: var(--color-background-secondary-default, #fafafa); }}
+.acc-nat-ext-box summary {{ cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--color-text-primary, #171717); list-style: none; }}
+.acc-nat-ext-box summary::-webkit-details-marker {{ display: none; }}
 </style>
+<div class="acc-top-stack">
 <section class="acc-th-card" id="acc-thresholds-card">
   <div class="acc-th-head">
     <h2 class="acc-th-title">超期分级阈值</h2>
@@ -2596,13 +2838,24 @@ def _render_accident_thresholds_card() -> str:
       <span class="hc-tag hc-tag-role">执行时段：每日 10:00 / 17:00</span>
       <span class="hc-tag hc-tag-role">已作废工单不纳入统计</span>
     </div>
-    <div class="acc-th-nat">
-      <div class="acc-th-nat-list">{nat_summary}</div>
-      <a class="ant-btn ant-btn-sm" href="/contacts">管理门店联系人与全国收件人</a>
-    </div>
+    <a class="ant-btn ant-btn-sm" href="/contacts">查看门店联系人</a>
   </div>
 </section>
+<section class="acc-th-card" id="acc-national-card">
+  <div class="acc-th-head">
+    <h2 class="acc-th-title">全国收件人 <span class="acc-th-meta"><span id="nat-count">{len(national_list)}</span> 人</span></h2>
+    {nat_head_right}
+  </div>
+  <div class="table-scroll" role="region" aria-label="全国收件人（可横向滚动）" tabindex="0">
+    <table>
+      <thead><tr><th>姓名</th><th>飞书账号</th>{nat_ops_th}</tr></thead>
+      <tbody id="nat-tbody">{nat_tbody_html}</tbody>
+    </table>
+  </div>
+</section>
+</div>
 {reset_modal_html}
+{nat_modal_and_js}
 """
 
 

@@ -218,13 +218,24 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     assert client.get("/data").status_code == 200
     assert client.get("/reports").status_code == 200
     assert client.get("/contacts").status_code == 200
+    contacts_adm = client.get("/contacts").get_data(as_text=True)
+    assert "前往猛士联络人维护" in contacts_adm
+    assert 'href="https://sso-after-sales.m-hero.com/contacts/"' in contacts_adm
+    assert "data-store-edit=" not in contacts_adm and "全国收件人" not in contacts_adm and 'id="btn-nat-add"' not in contacts_adm
     assert client.get("/notifications").status_code == 200
+    notif_adm = client.get("/notifications").get_data(as_text=True)
+    assert 'id="acc-national-card"' in notif_adm and 'id="btn-nat-add"' in notif_adm
     assert client.get("/clear-cache").status_code == 404
     assert client.get("/mode").status_code == 404
     assert client.get("/trigger").status_code == 404
     assert client.post("/api/clear-cache", json={"targets": ["alert_history"]}).status_code == 404
     assert client.post("/api/run-morning", json={"skip_crawl": True}).status_code == 404
-    assert client.post("/api/contacts/store", json={"code": "S002", "manager_name": "超管新经理", "open_id": "ou_new"}).status_code == 200
+    # 门店联系人写接口全角色（含 admin）严格 403，引导前往「猛士联络人」中台维护
+    for method in ("post", "put", "patch", "delete"):
+        r_store = getattr(client, method)("/api/contacts/store", json={"code": "S002", "manager_name": "超管新经理", "open_id": "ou_new"})
+        assert r_store.status_code == 403
+        assert "猛士联络人" in r_store.get_json()["error"]
+    assert client.post("/api/contacts/national", json={"name": "总部新增", "open_id": "ou_nat_2"}).status_code == 200
 
     # ── 2) readonly_admin: 全量只读 + 零写入 ──────────────────────
     client.set_cookie(auth.cfg.cookie_name, _cookie(auth, "ro1", "readonly_admin"))
@@ -232,10 +243,11 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     assert VIN_A in dash_ro and VIN_B in dash_ro
     assert 'href="/notifications"' in dash_ro
     assert 'href="/mode"' not in dash_ro and 'href="/trigger"' not in dash_ro and 'href="/clear-cache"' not in dash_ro
-    assert client.get("/notifications").status_code == 200
+    notif_ro = client.get("/notifications").get_data(as_text=True)
+    assert 'id="acc-national-card"' in notif_ro and 'id="btn-nat-add"' not in notif_ro and "data-nat-edit=" not in notif_ro
     assert client.get("/clear-cache").status_code == 404
     contacts_ro = client.get("/contacts").get_data(as_text=True)
-    assert 'id="btn-nat-add"' not in contacts_ro and "data-store-edit=" not in contacts_ro
+    assert 'id="btn-nat-add"' not in contacts_ro and "data-store-edit=" not in contacts_ro and "全国收件人" not in contacts_ro
     for ep, body in (
         ("/api/contacts/store", {"code": "S001", "manager_name": "x", "open_id": "ou_1"}),
         ("/api/contacts/national", {"name": "x", "open_id": "ou_1"}),
@@ -244,7 +256,7 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     ):
         assert client.post(ep, json=body).status_code == 403
 
-    # ── 3) supervisor(华中区): 全国可读 + 仅本区门店联系人可写 + 隐藏配置页 ──
+    # ── 3) supervisor(华中区): 全国可读 + 门店联系人全只读 + 隐藏配置页 ──
     client.set_cookie(auth.cfg.cookie_name, _cookie(auth, "sup_hz", "supervisor"))
     dash_sup = client.get("/").get_data(as_text=True)
     assert VIN_A in dash_sup and VIN_B in dash_sup
@@ -262,16 +274,16 @@ def test_accident_five_role_rbac_and_store_isolation(tmp_path: Path, monkeypatch
     assert client.post("/api/contacts/national", json={"name": "越权全国", "open_id": "ou_x"}).status_code == 403
     assert client.post("/api/contacts/national/delete", json={"key": "总部张"}).status_code == 403
 
-    # /contacts: 仅华中区 S001 有编辑按钮，华东区 S002 无编辑按钮，无全国收件人新增按钮
+    # /contacts: 严格只读，零编辑按钮，提供「前往猛士联络人维护」引导，门店联系人写接口 403
     contacts_sup = client.get("/contacts").get_data(as_text=True)
-    assert 'data-store-edit="S001"' in contacts_sup
-    assert 'data-store-edit="S002"' not in contacts_sup
+    assert "前往猛士联络人维护" in contacts_sup
+    assert "data-store-edit=" not in contacts_sup
     assert 'id="btn-nat-add"' not in contacts_sup
+    assert "全国收件人" not in contacts_sup
 
-    # 本区 S001 可写 200；跨区 S002 403
     r_own_reg = client.post("/api/contacts/store", json={"code": "S001", "manager_name": "华中督导改经理", "open_id": "ou_hz_new"})
-    assert r_own_reg.status_code == 200
-    assert r_own_reg.get_json()["item"]["manager"] == "华中督导改经理"
+    assert r_own_reg.status_code == 403
+    assert "猛士联络人" in r_own_reg.get_json()["error"]
     r_other_reg = client.post("/api/contacts/store", json={"code": "S002", "manager_name": "越权改华东", "open_id": "ou_bad"})
     assert r_other_reg.status_code == 403
 
