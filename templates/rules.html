@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}规则管理 — 事故车提醒系统{% endblock %}
 {% block content %}
-<h2 style="font-size:20px; margin-bottom:16px;">规则管理</h2>
+<header class="ant-page-header">
+  <div class="ant-page-header-heading">
+    <h1>规则管理</h1>
+  </div>
+</header>
 
 {% if todo_saved %}
 <div class="ant-alert ant-alert-success ant-alert-toast-auto" data-ds-toast-auto="success" data-ds-toast-type="success">
@@ -17,11 +21,11 @@
     <div style="display:flex; flex-wrap:wrap; align-items:center; gap:20px; margin-bottom:12px;">
       <label class="checkbox" style="min-height:28px; font-size:14px;">
         <input type="checkbox" name="todo_for_supervisor" value="1" {% if todo_config.todo_for_supervisor %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>
-        <span>给督导创建待办</span>
+        <span>同步为区域督导创建飞书待办</span>
       </label>
       <label class="checkbox" style="min-height:28px; font-size:14px;">
         <input type="checkbox" name="todo_for_store" value="1" {% if todo_config.todo_for_store %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>
-        <span>给门店联络人创建待办</span>
+        <span>同步为门店负责人创建飞书待办</span>
       </label>
     </div>
     {% if can_edit %}
@@ -37,9 +41,9 @@
   <h2>
     规则 {{ rule.id }}：{{ rule.name }}
     {% if rule.get('enabled', true) %}
-      <span class="badge badge-green">启用</span>
+      <span class="badge badge-green">已启用</span>
     {% else %}
-      <span class="badge badge-red">禁用</span>
+      <span class="badge badge-red">已停用</span>
     {% endif %}
   </h2>
   <p style="color:var(--gray); margin-bottom:12px;">{{ rule.description }}</p>
@@ -66,7 +70,7 @@
     </tr>
     {% endif %}
     {% if rule.get('condition_display') %}
-    <tr><td>过滤条件</td><td>{{ rule.condition_display }}，{{ rule.action_display }}</td></tr>
+    <tr><td>适用条件</td><td>{{ rule.condition_display }}，{{ rule.action_display }}</td></tr>
     {% endif %}
   </table>
   </div>

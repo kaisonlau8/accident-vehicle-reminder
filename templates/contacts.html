@@ -1,30 +1,24 @@
 {% extends "base.html" %}
 {% block title %}门店联系人 — 事故车提醒系统{% endblock %}
 {% block content %}
-<style>
-  .contacts-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    margin-bottom: 16px;
-  }
-  .contacts-head h2 { margin: 0; font-size: 20px; }
-  .contacts-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-</style>
-<div class="contacts-head">
-  <h2>门店联系人</h2>
-  <div class="contacts-actions">
+<header class="ant-page-header">
+  <div class="ant-page-header-heading">
+    <h1>门店联系人</h1>
+  </div>
+  <div class="ant-page-header-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
     {% if nav_perms.show_notifications %}
     <a class="btn btn-outline btn-sm" href="/notifications">前往通知管理</a>
     {% endif %}
     <a class="btn btn-primary btn-sm" href="https://sso-after-sales.m-hero.com/contacts/" target="_blank" rel="noopener" data-ds-link="off">前往猛士联络人维护</a>
   </div>
-</div>
+</header>
 
 <div class="card">
   <h2>门店列表（{{ store_list | length }} 家）</h2>
   <div class="table-scroll" role="region" aria-label="门店列表（可横向滚动）" tabindex="0">
   <table data-ds-primary>
     <thead>
-      <tr><th>店代码</th><th>店名称</th><th>区域</th><th>督导</th><th>售后负责人</th></tr>
+      <tr><th>门店编码</th><th>门店名称</th><th>售后区域</th><th>服务督导</th><th>售后负责人</th></tr>
     </thead>
     <tbody>
     {% for s in store_list %}
@@ -44,11 +38,11 @@
         {% endif %}
       </td>
       <td>{{ s.region }}</td>
-      <td>{{ s.supervisor }}</td>
-      <td>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span style="color:var(--red);">未匹配</span>{% endif %}</td>
+      <td>{{ s.supervisor or '—' }}</td>
+      <td>{% if s.manager_ok %}{{ s.manager or "已配置" }}{% else %}<span class="badge badge-red">待配置</span>{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="5" style="color:var(--gray);">暂无门店联系人数据</td></tr>
+    <tr><td colspan="5" style="text-align:center;color:var(--gray);">暂无门店联系人数据</td></tr>
     {% endfor %}
     </tbody>
   </table>

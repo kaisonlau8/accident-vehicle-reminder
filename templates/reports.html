@@ -1,12 +1,16 @@
 {% extends "base.html" %}
 {% block title %}报表下载 — 事故车提醒系统{% endblock %}
 {% block content %}
-<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
-  <h2 style="font-size:20px; margin:0;">{{ '本店报表导出' if nav_perms.is_store else '报表下载' }}</h2>
+<header class="ant-page-header">
+  <div class="ant-page-header-heading">
+    <h1>{{ '本店报表导出' if nav_perms.is_store else '报表下载' }}</h1>
+  </div>
   {% if can_export_own_store %}
-  <a href="/reports/export-my-stores" class="btn btn-primary btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-download"/></svg>导出本店在修事故车报表</a>
+  <div class="ant-page-header-actions">
+    <a href="/reports/export-my-stores" class="btn btn-primary btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-download"/></svg>导出本店在修事故车报表</a>
+  </div>
   {% endif %}
-</div>
+</header>
 
 {% if store_scope_empty %}
 <div class="card">
@@ -14,13 +18,13 @@
 </div>
 {% elif not reports %}
 <div class="card">
-  <p style="color:var(--gray); margin:0;">{{ '暂无历史归档的本店静态报表，您可点击上方按钮实时导出本店工单明细。' if nav_perms.is_store else '暂无生成的报表文件，系统将在每日定时任务后自动生成。' }}</p>
+  <p style="color:var(--gray); margin:0;">{{ '当前暂无历史归档的本店报表，您可通过上方按钮实时导出本店在修工单明细。' if nav_perms.is_store else '当前暂无已归档的报表文件。' }}</p>
 </div>
 {% else %}
 <div class="card">
    <div class="table-scroll" role="region" aria-label="报表列表（可横向滚动）" tabindex="0"><table data-ds-title="报表文件" data-ds-primary>
     <thead>
-      <tr><th>文件名</th><th>类型</th><th>大小</th><th>生成时间</th><th>操作</th></tr>
+      <tr><th>报表名称</th><th>报表范围</th><th class="num">文件大小</th><th>生成时间</th><th>操作</th></tr>
     </thead>
     <tbody>
     {% for r in reports %}
@@ -28,19 +32,19 @@
       <td>{{ r.name }}</td>
       <td>
         {% if r.name.startswith('national') %}
-          <span class="badge badge-red">全国</span>
+          <span class="badge badge-red">全国汇总</span>
         {% elif r.name.startswith('region') %}
-          <span class="badge badge-orange">区域</span>
+          <span class="badge badge-orange">区域汇总</span>
         {% elif r.name.startswith('store') %}
-          <span class="badge badge-yellow">门店</span>
+          <span class="badge badge-yellow">单店明细</span>
         {% else %}
-          <span class="badge badge-blue">其他</span>
+          <span class="badge badge-blue">专项报表</span>
         {% endif %}
       </td>
-      <td>{{ r.size_kb }} KB</td>
+      <td class="num">{{ r.size_kb }} KB</td>
       <td>{{ r.modified }}</td>
       <td>
-        <a href="/reports/download/{{ r.name }}" class="btn btn-primary btn-sm">下载</a>
+        <a href="/reports/download/{{ r.name }}" class="btn btn-primary btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-download"/></svg>下载</a>
       </td>
     </tr>
     {% endfor %}

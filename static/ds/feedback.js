@@ -155,6 +155,7 @@
     var promise = new Promise(function (resolve) {
       var backdrop = document.createElement("div");
       backdrop.className = "ds-fb-modal-backdrop";
+      backdrop.style.zIndex = "1950";
       backdrop.setAttribute("role", "dialog");
       backdrop.setAttribute("aria-modal", "true");
       var titleId = "ds-fb-modal-t-" + Math.random().toString(36).slice(2, 8);
@@ -443,6 +444,7 @@
   }
 
   document.addEventListener("submit", function (e) {
+    if (e.defaultPrevented) return;
     var form = e.target;
     if (!form || form.nodeName !== "FORM" || form.hasAttribute("data-feedback-off")) return;
     var btn = e.submitter && e.submitter.tagName === "BUTTON" ? e.submitter : form.querySelector('button[type="submit"], button:not([type])');
@@ -453,7 +455,7 @@
     }
     setLoading(btn);
     showToast("loading", btn.getAttribute("data-loading-text") || "正在提交");
-  }, true);
+  }, false);
 
   document.addEventListener("click", function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

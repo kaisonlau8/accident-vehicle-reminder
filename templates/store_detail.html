@@ -8,7 +8,7 @@
   }
   .store-head-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .store-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .store-title-row h2 { margin: 0; font-size: 20px; line-height: 1.3; color: var(--color-text-primary, #0a0a0a); }
+  .store-title-row h1 { margin: 0; font-size: 20px; line-height: 1.3; color: var(--color-text-primary, #0a0a0a); }
   .store-code-pill {
     display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
     border-radius: var(--radius-full, 999px);
@@ -63,7 +63,7 @@
 <div class="store-head">
   <div class="store-head-main">
     <div class="store-title-row">
-      <h2>{{ store.name or store.code }}</h2>
+      <h1>{{ store.name or store.code }}</h1>
       <span class="store-code-pill">{{ store.code }}</span>
       {% if store.status == 'retired' %}
         <span class="badge badge-red">已退网</span>
@@ -195,7 +195,7 @@
           <td>
             {% set hist = alert_history.get(v.vin) %}
             {% if hist %}
-              第{{ hist.alert_count }}次<br><span style="font-size:12px;color:var(--gray);">首次: <span class="ds-nowrap">{{ hist.first_alert_date }}</span></span>
+              第{{ hist.alert_count }}次<br><span style="font-size:12px;color:var(--gray);">首次提醒：<span class="ds-nowrap">{{ hist.first_alert_date }}</span></span>
             {% else %}
               —
             {% endif %}
@@ -247,7 +247,7 @@
             {% endif %}
           </td>
           <td>{{ log.recipient_name }}</td>
-          <td><span class="badge {% if log.status == 'sent' %}badge-green{% else %}badge-red{% endif %}">{{ '已发送' if log.status == 'sent' else ('失败' if log.status == 'failed' else log.status) }}</span></td>
+          <td><span class="badge {% if log.status == 'sent' %}badge-green{% else %}badge-red{% endif %}">{{ '已发送' if log.status == 'sent' else ('发送失败' if log.status == 'failed' else log.status) }}</span></td>
         </tr>
         {% endfor %}
       </tbody>

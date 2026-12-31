@@ -166,7 +166,7 @@
   --shadow-card: 0 1px 1px 0 rgb(0 0 0 / 0.05);
   --shadow-dropdown: 0 1px 1px 0 rgb(0 0 0 / 0.04), 0 4px 4px 0 rgb(0 0 0 / 0.02);
   --shadow-button-primary: inset 0 1px 0 rgb(255 255 255 / 0.25), var(--shadow-xs);
-  --shadow-focus-ring: none;
+  --shadow-focus-ring: 0 0 0 2px color-mix(in srgb, var(--color-border-focus-ring) 18%, transparent);
 
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
                "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
@@ -393,12 +393,17 @@ img, svg { max-width: 100%; }
 a { color: var(--color-button-ghost-foreground); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* 明确弃用浏览器及自定义焦点框（全站页面统一不显示焦点框） */
-*, *::before, *::after,
-*:focus, *:focus-visible {
-  outline: 0 none !important;
-  outline-width: 0 !important;
-  outline-offset: 0 !important;
+/* 键盘可访问焦点环：鼠标点按不残留，键盘导航显示 2px 清晰焦点描边 */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--color-border-focus-ring);
+  outline-offset: 2px;
+}
+[contenteditable]:focus,
+[contenteditable]:focus-visible {
+  outline: none;
 }
 
 :where(h1) { font: var(--type-title-1); }
@@ -637,14 +642,16 @@ a:hover { text-decoration: underline; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
   margin-left: 6px;
   background: var(--color-status-rose-background);
   color: var(--color-status-rose-text);
   border-radius: var(--radius-full);
   font: var(--type-caption-1-semibold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- 4.4b 桌面水平菜单（>860px）：防溢出 ---- */
@@ -1108,12 +1115,17 @@ a:hover { text-decoration: underline; }
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ant-space-2);
+  margin: 0;
   font: var(--type-title-1);
   color: var(--ant-color-text);
 }
-.ant-page-header-sub { margin-top: 2px; font-size: var(--ant-font-size-base); color: var(--ant-color-text-secondary); }
+.ant-page-header-sub { display: none !important; }
 .ant-page-header-meta {
-  margin-top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
   font-size: var(--ant-font-size-sm);
   color: var(--ant-color-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -1519,11 +1531,16 @@ input[type="file"].ant-input::file-selector-button {
     border-color: var(--color-border-button-hover);
   }
 }
-.ant-input:focus, .ant-select:focus,
-select:focus,
-form.filters select:focus, form.filters input:focus {
+.ant-input:focus:not(:focus-visible), .ant-select:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+form.filters select:focus:not(:focus-visible), form.filters input:focus:not(:focus-visible) {
   outline: none;
   box-shadow: none;
+}
+:is(.ant-input, .ant-select, select, form.filters select, form.filters input):focus-visible {
+  outline: none;
+  border-color: var(--color-border-focus-ring);
+  box-shadow: var(--shadow-focus-ring);
 }
 .ant-input[disabled] {
   color: var(--color-text-tertiary);
@@ -1705,7 +1722,7 @@ th :is(.ds-check-inline, .ant-checkbox) {
   z-index: var(--ant-z-sticky-header);
   white-space: nowrap;
 }
-.ant-table td { background: var(--ant-color-bg-container); color: var(--ant-color-text); }
+.ant-table td { background: var(--ant-color-bg-container); color: var(--ant-color-text); font-variant-numeric: tabular-nums; }
 .ant-table tbody tr:hover td { background: var(--ant-table-row-hover); }
 .ant-table tbody tr:last-child td { border-bottom: 0; }
 .ant-table tfoot td { font-weight: 600; background: var(--ant-table-header-bg); }
@@ -1982,6 +1999,7 @@ th :is(.ds-check-inline, .ant-checkbox) {
   font: var(--type-caption-1);
   line-height: 1;
   letter-spacing: var(--text-caption-1-tracking);
+  font-variant-numeric: tabular-nums;
   vertical-align: middle;
   border-radius: var(--radius-full);
   border: 1px solid transparent;
@@ -2517,7 +2535,7 @@ th {
   z-index: var(--ant-z-sticky-header);
 }
 th.nosort { cursor: default; }
-td { padding: 7px 10px; vertical-align: middle; border-bottom: 1px solid var(--color-border-table); background: var(--ant-color-bg-container); }
+td { padding: 7px 10px; vertical-align: middle; border-bottom: 1px solid var(--color-border-table); background: var(--ant-color-bg-container); font-variant-numeric: tabular-nums; }
 tbody tr:nth-child(even) td { background: var(--ant-table-stripe-bg); }
 tbody tr:hover td { background: var(--ant-table-row-hover); }
 tfoot td { font-weight: 600; background: var(--ant-table-header-bg); }
@@ -3108,11 +3126,11 @@ body:has(.ds-fb-modal-backdrop.is-open, .hc-modal-mask.is-open, .hc-modal-backdr
   overflow: hidden !important;
   overscroll-behavior: none !important;
 }
-/* 统一居中浮层反馈弹窗（MheroFeedback.modal / MheroFeedback.confirm，z-index 1100，内边距 24px，不挤压文档流） */
+/* 统一居中浮层反馈弹窗（MheroFeedback.modal / MheroFeedback.confirm，z-index 1950 盖过所有业务弹窗且位于 toast 之下，内边距 24px） */
 .ds-fb-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--ant-z-modal, 1100);
+  z-index: 1950;
   background: var(--color-overlay, rgba(15, 23, 42, .45));
   display: flex;
   align-items: center;
@@ -3531,11 +3549,9 @@ td:has(a.ds-page-link:active) {
               transform var(--ds-motion-fast) ease-out;
 }
 
-/* 明确弃用浏览器及自定义焦点框（末尾兜底，覆盖各业务页面样式） */
-*:focus, *:focus-visible {
-  outline: 0 none !important;
-  outline-width: 0 !important;
-  outline-offset: 0 !important;
+/* 键盘焦点与点按区分（末尾兜底，符合 INTERACTION.md） */
+:focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* reduced-motion：不缩放，但保留底色/文字反馈 */

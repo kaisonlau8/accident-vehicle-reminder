@@ -1,47 +1,83 @@
 {% extends "base.html" %}
 {% block title %}数据查看 — 事故车提醒系统{% endblock %}
 {% block content %}
-<h2 style="font-size:20px; margin-bottom:16px;">数据查看</h2>
+<header class="ant-page-header">
+  <div class="ant-page-header-heading">
+    <h1>在修超期车辆明细</h1>
+  </div>
+  {% if nav_perms.show_reports %}
+  <div class="ant-page-header-actions">
+    <a href="/reports" class="btn btn-outline btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-download"/></svg>{{ '本店报表' if nav_perms.is_store else '报表下载' }}</a>
+  </div>
+  {% endif %}
+</header>
 
 {% if store_scope_empty %}
 <div class="card">
-  <p style="color:var(--gray); margin:0;">当前账号暂未绑定所属门店，请联系管理员绑定门店后查看本店在修工单明细。</p>
+  <p style="color:var(--gray); margin:0;">当前账号暂未绑定所属门店，请联系管理员完成门店绑定后查看本店在修工单明细。</p>
 </div>
 {% elif not snap_info %}
 <div class="card">
-  <p style="color:var(--gray); margin:0;">暂无工单数据，系统将按计划自动同步更新。</p>
+  <p style="color:var(--gray); margin:0;">当前暂无在修事故车工单数据，请稍后刷新查看。</p>
 </div>
 {% else %}
 
 <div class="grid data-stats">
-  <div class="stat"><div class="num">{{ snap_info.total }}</div><div class="label">总记录</div></div>
+  <div class="stat"><div class="num">{{ snap_info.total }}</div><div class="label">工单总数</div></div>
   <div class="stat"><div class="num">{{ snap_info.active }}</div><div class="label">在修事故车</div></div>
-  <div class="stat"><div class="num">{{ snap_info.overdue }}</div><div class="label">≥{{ min_threshold | default(7) }}天超期</div></div>
-  <div class="stat"><div class="num">{{ snap_info.regions }}</div><div class="label">区域</div></div>
-  <div class="stat"><div class="num">{{ snap_info.stores }}</div><div class="label">门店</div></div>
+  <div class="stat"><div class="num">{{ snap_info.overdue }}</div><div class="label">超期在修（≥{{ min_threshold | default(7) }} 天）</div></div>
+  <div class="stat"><div class="num">{{ snap_info.regions }}</div><div class="label">覆盖售后区域</div></div>
+  <div class="stat"><div class="num">{{ snap_info.stores }}</div><div class="label">涉及门店数</div></div>
 </div>
+
+{% set region_options = overdue | map(attribute='region') | select | unique | sort | list %}
+{% set level_options = overdue | map(attribute='level_label') | select | unique | list %}
+<form class="acc-filter-bar" data-ds-filter-live onsubmit="return false">
+  <div class="acc-filter-item">
+    <label for="acc-region-filter">售后区域</label>
+    <select id="acc-region-filter" class="ant-select">
+      <option value="">全部售后区域</option>
+      {% for r in region_options %}
+      <option value="{{ r }}">{{ r }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="acc-filter-item">
+    <label for="acc-level-filter">预警级别</label>
+    <select id="acc-level-filter" class="ant-select">
+      <option value="">全部预警级别</option>
+      {% for lv in level_options %}
+      <option value="{{ lv }}">{{ lv }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="acc-filter-item is-grow">
+    <label for="acc-q-filter">搜索</label>
+    <input id="acc-q-filter" type="search" class="ant-input" placeholder="门店名称、编码、车架号、车主或车型" autocomplete="off">
+  </div>
+</form>
 
 <div class="card">
   <h2>超期车辆列表 {% if snap_info.date %}<span class="badge badge-blue">{{ snap_info.date }}</span>{% endif %}</h2>
-  <div class="table-scroll" role="region" aria-label="超期车辆列表（可横向滚动）" tabindex="0"><table data-ds-primary>
+  <div class="table-scroll" role="region" aria-label="超期车辆列表（可横向滚动）" tabindex="0"><table id="acc-overdue-table" data-ds-primary>
     <thead>
       <tr>
-        <th>级别</th>
+        <th>预警级别</th>
         <th>门店编码</th>
         <th>门店名称</th>
-        <th>区域</th>
-        <th>VIN</th>
+        <th>售后区域</th>
+        <th>车架号</th>
         <th>车主</th>
         <th>车型</th>
-        <th>进店时间</th>
-        <th>天数</th>
+        <th>进店日期</th>
+        <th class="num">在店天数</th>
         <th>当前节点</th>
-        <th>提醒次数</th>
+        <th>提醒记录</th>
       </tr>
     </thead>
     <tbody>
     {% for v in overdue %}
-    <tr>
+    <tr data-acc-region="{{ v.region or '' }}" data-acc-level="{{ v.level_label or '' }}">
       <td>
         {% if v.level_label %}
         {% set badge_color = v.get('level_color') or ('red' if v.get('days_in_shop', 0) >= 14 else ('orange' if v.get('days_in_shop', 0) >= 10 else 'yellow')) %}
@@ -62,7 +98,7 @@
           {{ v.store_name | nobreak_tail }}
         {% endif %}
       </td>
-      <td>{{ v.region }}</td>
+      <td>{{ v.region or '—' }}</td>
       <td>
         {% if v.vin and v.vehicle_url %}
           <a class="entity-link entity-link-vin" href="{{ v.vehicle_url }}" target="_blank" rel="noopener" data-ds-link="off">{{ v.vin }}</a>
@@ -79,24 +115,53 @@
           —
         {% endif %}
       </td>
-      <td>{{ v.vehicle_model }}</td>
-      <td>{{ v.entry_date }}</td>
-      <td style="font-weight:600; color: {% if v.days_in_shop >= 14 %}var(--red){% elif v.days_in_shop >= 10 %}var(--orange){% else %}var(--color-text-secondary){% endif %};">
-        {{ v.days_in_shop }}
+      <td>{{ v.vehicle_model or '—' }}</td>
+      <td>{{ v.entry_date or '—' }}</td>
+      <td class="num" style="font-weight:600; color: {% if v.days_in_shop >= 14 %}var(--red){% elif v.days_in_shop >= 10 %}var(--orange){% else %}var(--color-text-secondary){% endif %};">
+        {{ v.days_in_shop }} 天
       </td>
-      <td>{{ v.current_stage }}</td>
+      <td>{{ v.current_stage or '—' }}</td>
       <td>
         {% set hist = alert_history.get(v.vin) %}
         {% if hist %}
-          第{{ hist.alert_count }}次<br><span style="font-size:12px;color:var(--gray);">首次: <span class="ds-nowrap">{{ hist.first_alert_date }}</span></span>
+          第{{ hist.alert_count }}次<br><span style="font-size:12px;color:var(--gray);">首次提醒：<span class="ds-nowrap">{{ hist.first_alert_date }}</span></span>
         {% else %}
           —
         {% endif %}
       </td>
     </tr>
+    {% else %}
+    <tr><td colspan="11" style="text-align:center;color:var(--gray);">当前暂无超期在修事故车辆</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
 </div>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var regSel = document.getElementById('acc-region-filter');
+  var lvSel = document.getElementById('acc-level-filter');
+  var qIn = document.getElementById('acc-q-filter');
+  var tbl = document.getElementById('acc-overdue-table');
+  if (!tbl || (!regSel && !lvSel && !qIn)) return;
+  function apply() {
+    var reg = regSel ? regSel.value : '';
+    var lv = lvSel ? lvSel.value : '';
+    var q = qIn ? qIn.value.trim().toLowerCase() : '';
+    var rows = tbl.querySelectorAll('tbody tr[data-acc-region]');
+    for (var i = 0; i < rows.length; i++) {
+      var tr = rows[i];
+      var okReg = !reg || tr.getAttribute('data-acc-region') === reg;
+      var okLv = !lv || tr.getAttribute('data-acc-level') === lv;
+      var okQ = !q || tr.textContent.toLowerCase().indexOf(q) !== -1;
+      tr.hidden = !(okReg && okLv && okQ);
+    }
+  }
+  if (regSel) regSel.addEventListener('change', apply);
+  if (lvSel) lvSel.addEventListener('change', apply);
+  if (qIn) qIn.addEventListener('input', apply);
+})();
+</script>
 {% endblock %}
